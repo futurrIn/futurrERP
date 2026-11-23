@@ -69,6 +69,10 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
               id={page.pageNumber === 1 ? 'document-a4-sheet' : `document-a4-sheet-p${page.pageNumber}`}
               className="document-a4-page w-[794px] h-[1123px] min-h-[1123px] max-h-[1123px] bg-white text-slate-800 shadow-2xl rounded-sm flex flex-col justify-between select-text overflow-hidden relative"
               style={{
+                width: '794px',
+                height: '1123px',
+                minHeight: '1123px',
+                maxHeight: '1123px',
                 fontFamily: '"Segoe UI", -apple-system, Roboto, BlinkMacSystemFont, Arial, sans-serif',
                 letterSpacing: '0.012em',
                 wordSpacing: '0.04em',
@@ -76,6 +80,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                 color: '#0f172a',
                 backgroundColor: '#ffffff',
                 boxSizing: 'border-box',
+                overflow: 'hidden',
                 marginBottom: page.isLastPage ? '0px' : `${pageGapPx}px`
               }}
             >
@@ -98,12 +103,33 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                         <div
                           className="w-14 h-14 rounded-2xl flex items-center justify-center p-2.5 overflow-hidden shadow-lg shrink-0"
                           style={{
+                            width: '56px',
+                            height: '56px',
+                            minWidth: '56px',
+                            minHeight: '56px',
+                            maxWidth: '56px',
+                            maxHeight: '56px',
                             background: 'rgba(255, 255, 255, 0.08)',
-                            border: '1px solid rgba(255, 255, 255, 0.2)'
+                            border: '1px solid rgba(255, 255, 255, 0.2)',
+                            boxSizing: 'border-box',
+                            overflow: 'hidden'
                           }}
                         >
                           {data.logoUrl ? (
-                            <img src={data.logoUrl} alt="Logo" className="w-full h-full object-contain" />
+                            <img
+                              src={data.logoUrl}
+                              alt="Company Logo"
+                              width={36}
+                              height={36}
+                              style={{
+                                width: '36px',
+                                height: '36px',
+                                maxWidth: '36px',
+                                maxHeight: '36px',
+                                objectFit: 'contain',
+                                display: 'block'
+                              }}
+                            />
                           ) : (
                             <div className="font-black text-2xl" style={{ color: '#ffffff' }}>F</div>
                           )}
@@ -226,12 +252,33 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                       <div
                         className="w-10 h-10 rounded-xl flex items-center justify-center p-1.5 overflow-hidden shadow shrink-0"
                         style={{
+                          width: '40px',
+                          height: '40px',
+                          minWidth: '40px',
+                          minHeight: '40px',
+                          maxWidth: '40px',
+                          maxHeight: '40px',
                           background: 'rgba(255, 255, 255, 0.08)',
-                          border: '1px solid rgba(255, 255, 255, 0.2)'
+                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          boxSizing: 'border-box',
+                          overflow: 'hidden'
                         }}
                       >
                         {data.logoUrl ? (
-                          <img src={data.logoUrl} alt="Logo" className="w-full h-full object-contain" />
+                          <img
+                            src={data.logoUrl}
+                            alt="Company Logo"
+                            width={28}
+                            height={28}
+                            style={{
+                              width: '28px',
+                              height: '28px',
+                              maxWidth: '28px',
+                              maxHeight: '28px',
+                              objectFit: 'contain',
+                              display: 'block'
+                            }}
+                          />
                         ) : (
                           <div className="font-black text-lg" style={{ color: '#ffffff' }}>F</div>
                         )}
@@ -500,8 +547,11 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                   <div
                     className="w-64 p-2.5 rounded-xl text-center space-y-1 shrink-0"
                     style={{
+                      width: '256px',
+                      maxWidth: '256px',
                       backgroundColor: '#faf5ff',
-                      border: '1px dashed #c084fc'
+                      border: '1px dashed #c084fc',
+                      boxSizing: 'border-box'
                     }}
                   >
                     <div className="text-[9px] font-black uppercase tracking-widest flex items-center justify-center gap-1" style={{ color: '#7c3aed' }}>
@@ -509,12 +559,30 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                     </div>
 
                     {/* Signature Render */}
-                    <div className="h-10 flex items-center justify-center">
+                    <div
+                      className="h-10 flex items-center justify-center overflow-hidden"
+                      style={{
+                        height: '40px',
+                        maxHeight: '40px',
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden'
+                      }}
+                    >
                       {data.signatureDataUrl ? (
                         <img
                           src={data.signatureDataUrl}
-                          alt="Signature"
-                          className="max-h-full max-w-full object-contain"
+                          alt="Authorized Signature"
+                          style={{
+                            maxHeight: '40px',
+                            maxWidth: '180px',
+                            height: '40px',
+                            width: 'auto',
+                            objectFit: 'contain',
+                            display: 'block'
+                          }}
                         />
                       ) : (
                         <span className="text-xs font-serif italic font-bold" style={{ color: '#1e1b4b' }}>
