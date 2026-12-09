@@ -14,6 +14,7 @@ import {
 import { format, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
 import { toast } from 'react-hot-toast';
+import { getLiabilityEffectiveDate, isLoanRepaymentLiability } from '../../utils/accounting';
 
 interface MonthlyFinancialExportModalProps {
   isOpen: boolean;
@@ -23,6 +24,7 @@ interface MonthlyFinancialExportModalProps {
   sales?: any[];
   allAdvances?: any[];
   capital?: any[];
+  liabilities?: any[];
 }
 
 export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalProps> = ({
@@ -32,7 +34,8 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
   teamExpenses = [],
   sales = [],
   allAdvances = [],
-  capital = []
+  capital = [],
+  liabilities = []
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>('all'); // 'all' or 'YYYY-MM'
   const [statusFilter, setStatusFilter] = useState<'approved' | 'all'>('approved');
@@ -62,6 +65,13 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
 
     teamExpenses.forEach(e => {
       const d = parseItemDate(e);
+      if (!isNaN(d.getTime())) {
+        monthSet.add(format(d, 'yyyy-MM'));
+      }
+    });
+
+    liabilities.forEach(l => {
+      const d = getLiabilityEffectiveDate(l);
       if (!isNaN(d.getTime())) {
         monthSet.add(format(d, 'yyyy-MM'));
       }
@@ -105,8 +115,18 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
     // Filter Capital
     const validCapital = capital.filter(c => matchesMonth(parseItemDate(c)));
 
+    // Filter Paid Liabilities (Operating Bills vs Loan Repayments)
+    const validPaidLiabilities = liabilities.filter(l => {
+      if (l.status !== 'Paid') return false;
+      return matchesMonth(getLiabilityEffectiveDate(l));
+    });
+    const validPaidOperatingBills = validPaidLiabilities.filter(l => !isLoanRepaymentLiability(l));
+    const validPaidLoanRepayments = validPaidLiabilities.filter(l => isLoanRepaymentLiability(l));
+
     const totalInflow = validPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-    const totalOutflow = validExpenses.reduce((sum, e) => sum + (Number(e.totalAmount) || 0), 0);
+    const claimsOutflow = validExpenses.reduce((sum, e) => sum + (Number(e.totalAmount) || 0), 0);
+    const billsOutflow = validPaidOperatingBills.reduce((sum, l) => sum + (Number(l.amount) || 0), 0);
+    const totalOutflow = claimsOutflow + billsOutflow;
     const netProfit = totalInflow - totalOutflow;
 
     return {
@@ -114,13 +134,18 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
       expenses: validExpenses,
       advances: validAdvances,
       capital: validCapital,
+      paidOperatingBills: validPaidOperatingBills,
+      paidLoanRepayments: validPaidLoanRepayments,
       totalInflow,
+      claimsOutflow,
+      billsOutflow,
       totalOutflow,
       netProfit,
       claimsCount: validExpenses.length,
+      billsCount: validPaidOperatingBills.length,
       revenueCount: validPayments.length
     };
-  }, [payments, teamExpenses, allAdvances, capital, selectedMonth, statusFilter]);
+  }, [payments, teamExpenses, allAdvances, capital, liabilities, selectedMonth, statusFilter]);
 
   const handleExportExcel = () => {
     try {
@@ -138,7 +163,9 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
         monthKey: string;
         monthLabel: string;
         inflow: number;
-        outflow: number;
+        claimsOutflow: number;
+        billsOutflow: number;
+        loanRepayments: number;
         capital: number;
         advances: number;
         claimsCount: number;
@@ -154,7 +181,9 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
           monthKey: m.key,
           monthLabel: m.label,
           inflow: 0,
-          outflow: 0,
+          claimsOutflow: 0,
+          billsOutflow: 0,
+          loanRepayments: 0,
           capital: 0,
           advances: 0,
           claimsCount: 0
@@ -172,8 +201,22 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
       filteredData.expenses.forEach(e => {
         const key = format(parseItemDate(e), 'yyyy-MM');
         if (monthlySummaryMap[key]) {
-          monthlySummaryMap[key].outflow += Number(e.totalAmount) || 0;
+          monthlySummaryMap[key].claimsOutflow += Number(e.totalAmount) || 0;
           monthlySummaryMap[key].claimsCount += 1;
+        }
+      });
+
+      filteredData.paidOperatingBills.forEach(l => {
+        const key = format(getLiabilityEffectiveDate(l), 'yyyy-MM');
+        if (monthlySummaryMap[key]) {
+          monthlySummaryMap[key].billsOutflow += Number(l.amount) || 0;
+        }
+      });
+
+      filteredData.paidLoanRepayments.forEach(l => {
+        const key = format(getLiabilityEffectiveDate(l), 'yyyy-MM');
+        if (monthlySummaryMap[key]) {
+          monthlySummaryMap[key].loanRepayments += Number(l.amount) || 0;
         }
       });
 
@@ -194,15 +237,19 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
       const summaryRows = Object.values(monthlySummaryMap)
         .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
         .map(row => {
-          const net = row.inflow - row.outflow;
+          const totalOutflow = row.claimsOutflow + row.billsOutflow;
+          const net = row.inflow - totalOutflow;
           const margin = row.inflow > 0 ? ((net / row.inflow) * 100).toFixed(1) + '%' : '0.0%';
           return {
             'Financial Month': row.monthLabel,
             'Total Inflow / Revenue (₹)': Math.round(row.inflow),
-            'Total Expenses (₹)': Math.round(row.outflow),
+            'Employee Claims (₹)': Math.round(row.claimsOutflow),
+            'Paid Operating Bills (₹)': Math.round(row.billsOutflow),
+            'Total Operating Expenses (₹)': Math.round(totalOutflow),
             'Net Profit / Balance (₹)': Math.round(net),
             'Profit Margin': margin,
             'Capital Injected (₹)': Math.round(row.capital),
+            'Loan Repayments (₹)': Math.round(row.loanRepayments),
             'Advances Issued (₹)': Math.round(row.advances),
             'Expense Claims Count': row.claimsCount
           };
@@ -210,31 +257,37 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
 
       // Append Total Summary row
       const totalInflowAll = summaryRows.reduce((sum, r) => sum + r['Total Inflow / Revenue (₹)'], 0);
-      const totalOutflowAll = summaryRows.reduce((sum, r) => sum + r['Total Expenses (₹)'], 0);
+      const totalOutflowAll = summaryRows.reduce((sum, r) => sum + r['Total Operating Expenses (₹)'], 0);
       const totalNetAll = totalInflowAll - totalOutflowAll;
       const totalMarginAll = totalInflowAll > 0 ? ((totalNetAll / totalInflowAll) * 100).toFixed(1) + '%' : '0.0%';
 
       summaryRows.push({
         'Financial Month': 'TOTAL CUMULATIVE',
         'Total Inflow / Revenue (₹)': totalInflowAll,
-        'Total Expenses (₹)': totalOutflowAll,
+        'Employee Claims (₹)': summaryRows.reduce((sum, r) => sum + r['Employee Claims (₹)'], 0),
+        'Paid Operating Bills (₹)': summaryRows.reduce((sum, r) => sum + r['Paid Operating Bills (₹)'], 0),
+        'Total Operating Expenses (₹)': totalOutflowAll,
         'Net Profit / Balance (₹)': totalNetAll,
         'Profit Margin': totalMarginAll,
         'Capital Injected (₹)': summaryRows.reduce((sum, r) => sum + r['Capital Injected (₹)'], 0),
+        'Loan Repayments (₹)': summaryRows.reduce((sum, r) => sum + r['Loan Repayments (₹)'], 0),
         'Advances Issued (₹)': summaryRows.reduce((sum, r) => sum + r['Advances Issued (₹)'], 0),
         'Expense Claims Count': summaryRows.reduce((sum, r) => sum + r['Expense Claims Count'], 0)
       });
 
       const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
       wsSummary['!cols'] = [
-        { wch: 22 }, // Financial Month
-        { wch: 26 }, // Total Inflow
-        { wch: 22 }, // Total Expenses
-        { wch: 25 }, // Net Profit
-        { wch: 16 }, // Margin
-        { wch: 22 }, // Capital
-        { wch: 22 }, // Advances
-        { wch: 22 }, // Claims Count
+        { wch: 22 },
+        { wch: 26 },
+        { wch: 22 },
+        { wch: 24 },
+        { wch: 26 },
+        { wch: 25 },
+        { wch: 16 },
+        { wch: 22 },
+        { wch: 22 },
+        { wch: 22 },
+        { wch: 22 },
       ];
       XLSX.utils.book_append_sheet(wb, wsSummary, 'Monthly Financials');
 
@@ -404,6 +457,31 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
       ];
       XLSX.utils.book_append_sheet(wb, wsRevenue, 'Revenue & Receipts');
 
+      // -------------------------------------------------------------
+      // SHEET 5: Liabilities & Paid Bills
+      // -------------------------------------------------------------
+      const liabilityRows = liabilities.map(l => ({
+        'ID': `#${l.id}`,
+        'Title': l.title,
+        'Category': l.category,
+        'Type': isLoanRepaymentLiability(l) ? 'Loan Repayment' : 'Operating Payable',
+        'Vendor / Payee': l.vendor_name || '-',
+        'Bill No': l.bill_number || '-',
+        'Due Date': l.due_date || '-',
+        'Paid Date': l.paid_date || '-',
+        'Amount (₹)': Number(l.amount) || 0,
+        'Input GST (₹)': Number(l.gst_amount) || 0,
+        'Status': l.status,
+        'Method': l.payment_method || '-',
+        'Reference': l.transaction_id || '-'
+      }));
+      const wsLiabilities = XLSX.utils.json_to_sheet(liabilityRows);
+      wsLiabilities['!cols'] = [
+        { wch: 10 }, { wch: 26 }, { wch: 20 }, { wch: 18 }, { wch: 20 }, { wch: 16 },
+        { wch: 14 }, { wch: 14 }, { wch: 15 }, { wch: 14 }, { wch: 12 }, { wch: 16 }, { wch: 18 }
+      ];
+      XLSX.utils.book_append_sheet(wb, wsLiabilities, 'Liabilities & Bills');
+
       // Trigger file download
       const filename = `Futurr_Financial_Report_${monthLabel}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`;
       XLSX.writeFile(wb, filename);
@@ -508,7 +586,7 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
                   ₹{filteredData.totalOutflow.toLocaleString('en-IN')}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-0.5">
-                  {filteredData.claimsCount} claims
+                  {filteredData.claimsCount} claims + {filteredData.billsCount} paid bills
                 </div>
               </div>
 
@@ -549,6 +627,10 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
               <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-2 text-slate-700 font-semibold">
                 <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
                 <span>4. Revenue &amp; Receipts</span>
+              </div>
+              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-2 text-slate-700 font-semibold col-span-2">
+                <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
+                <span>5. Liabilities &amp; Paid Bills</span>
               </div>
             </div>
           </div>

@@ -20,9 +20,15 @@ import {
   PiggyBank,
   FileSpreadsheet
 } from 'lucide-react';
-import { format, subDays, isAfter, isPast, differenceInMonths } from 'date-fns';
+import { format, subDays } from 'date-fns';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import MonthlyFinancialExportModal from './MonthlyFinancialExportModal';
+import {
+  computeFinancialSummary,
+  getExpenseEffectiveDate,
+  getLiabilityEffectiveDate,
+  getPaymentEffectiveDate
+} from '../../utils/accounting';
 
 const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void }) => {
   const { data: profile } = useQuery({ queryKey: ['profile'], queryFn: api.getProfile });
@@ -66,120 +72,103 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
   const [activeChart, setActiveChart] = useState<'revenue' | 'expenses' | 'both'>('both');
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
 
-  // Time filters
-  const filterByTimeframe = (items: any[], dateField: string = 'date') => {
-    if (timeframe === 'all') return items;
-    const now = new Date();
-    let cutoff = new Date();
-    if (timeframe === '7d') cutoff = subDays(now, 7);
-    if (timeframe === '1m') cutoff = subDays(now, 30);
-    if (timeframe === '6m') cutoff = subDays(now, 180);
-    return items.filter(item => isAfter(new Date(item[dateField] || item.createdAt || item.created_at), cutoff));
-  };
+  // Unified Financial Summary
+  const summary = useMemo(() => {
+    return computeFinancialSummary({
+      payments,
+      teamExpenses,
+      sales,
+      allAdvances,
+      liabilities,
+      capital,
+      monthlyBudget: settings?.monthlyBudget || 0,
+      timeframe
+    });
+  }, [payments, teamExpenses, sales, allAdvances, liabilities, capital, settings, timeframe]);
 
-  const filteredPayments = useMemo(() => filterByTimeframe(payments, 'created_at'), [payments, timeframe]);
-  const filteredTeamExpenses = useMemo(() => filterByTimeframe(teamExpenses), [teamExpenses, timeframe]);
-  
+  const filteredPayments = summary.filteredPayments;
+  const filteredTeamExpenses = summary.filteredApprovedExpenses;
+  const filteredPaidBills = summary.filteredPaidOperatingLiabilities;
+
   // Finance Metrics Calculation
   const financeMetrics = useMemo(() => {
     if (!isFinanceRole) return null;
 
-    // All-time totals for cumulative balance sheet calculations
-    const allTimeIncome = payments.reduce((sum, p: any) => sum + (p.amount || 0), 0);
-    const allTimeExpenses = teamExpenses.filter((e: any) => e.status === 'Approved').reduce((sum, e: any) => sum + (e.totalAmount || 0), 0);
-    
-    // Employee Advances & Capital
-    const empAdvances = allAdvances.reduce((sum, a: any) => sum + (a.remaining_amount || 0), 0);
-    const pendingSettlements = allAdvances.filter((a: any) => a.remaining_amount > 0 && a.status !== 'Cancelled').length;
-    const totalCapitalRaised = capital.reduce((sum, c: any) => sum + (c.amount || 0), 0);
-
-    // Cash Available is ALWAYS the cumulative real-time bank balance (All-Time Income + Capital - All-Time Expenses - Advances)
-    const cashAvailable = allTimeIncome + totalCapitalRaised - allTimeExpenses - empAdvances;
-
-    // Timeframe-Filtered Performance Metrics (Responds to 7D / 1M / 6M / ALL toggle)
-    const totalIncome = filteredPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
-    const totalExp = filteredTeamExpenses.filter(e => e.status === 'Approved').reduce((sum, e) => sum + (e.totalAmount || 0), 0);
-    const netProfit = totalIncome - totalExp;
-
     const periodTag = timeframe === '7d' ? '7 Days' : timeframe === '1m' ? '30 Days' : timeframe === '6m' ? '6 Months' : 'All Time';
-
-    // Pending Customer Payments
-    const pendingSales = sales.filter((s:any) => s.status !== 'Paid');
-    const totalSalesAmount = pendingSales.reduce((sum, s:any) => sum + (s.final_amount || 0), 0);
-    const totalPaidAgainstPending = payments
-      .filter((p:any) => pendingSales.some((s:any) => s.id === p.sale_id))
-      .reduce((sum, p:any) => sum + (p.amount || 0), 0);
-    const pendingCustomerPayments = totalSalesAmount - totalPaidAgainstPending;
-    const overdueCustomerPayments = pendingSales.filter((s:any) => isPast(new Date(s.created_at))).length; // Simplification
-
-    // Liabilities
-    const totalLiabilities = liabilities.filter((l:any) => l.status === 'Pending').reduce((sum, l:any) => sum + l.amount, 0);
-    const overdueLiabilities = liabilities.filter((l:any) => l.status === 'Pending' && isPast(new Date(l.due_date))).reduce((sum, l:any) => sum + l.amount, 0);
-
-    // Burn Rate (Average monthly approved expenses)
-    const approvedExpenses = teamExpenses.filter(e => e.status === 'Approved');
-    const oldestExpDate = approvedExpenses.length > 0 ? new Date(Math.min(...approvedExpenses.map(e => new Date(e.createdAt).getTime()))) : new Date();
-    let monthsDiff = differenceInMonths(new Date(), oldestExpDate) || 1;
-    if (monthsDiff < 1) monthsDiff = 1;
-    const totalAllTimeExp = approvedExpenses.reduce((sum, e) => sum + (e.totalAmount || 0), 0);
-    
-    const monthlyBurnRate = totalAllTimeExp / monthsDiff;
-    const runwayMonths = monthlyBurnRate > 0 ? (cashAvailable / monthlyBurnRate) : 0;
-
-    // Budget
     const monthlyBudget = settings?.monthlyBudget || 0;
-    const currentMonthExpenses = teamExpenses
-      .filter(e => e.status === 'Approved' && isAfter(new Date(e.createdAt), subDays(new Date(), 30)))
-      .reduce((sum, e) => sum + (e.totalAmount || 0), 0);
-    
-    const budgetUsedPercent = monthlyBudget > 0 ? (currentMonthExpenses / monthlyBudget) * 100 : 0;
 
-    // Expense Breakdown
-    const travelTotal = filteredTeamExpenses.filter(e => e.status === 'Approved').reduce((sum, e) => {
+    // Expense Breakdown (Approved Claims + Paid Operating Liabilities)
+    const travelTotal = filteredTeamExpenses.reduce((sum, e) => {
       return sum + (e.trips || []).reduce((ts: number, t: any) => ts + (Number(t.amount) || 0), 0);
     }, 0);
-    
-    const foodAccTotal = filteredTeamExpenses.filter(e => e.status === 'Approved').reduce((sum, e) => {
+
+    const foodAccTotal = filteredTeamExpenses.reduce((sum, e) => {
       return sum + (Number(e.foodAmount) || 0) + (Number(e.accommodationAmount) || 0);
     }, 0);
-    
-    const purchaseTotal = filteredTeamExpenses.filter(e => e.status === 'Approved').reduce((sum, e) => {
+
+    const purchaseTotal = filteredTeamExpenses.reduce((sum, e) => {
       return sum + (e.purchases || []).reduce((ps: number, p: any) => ps + (Number(p.amount) || 0), 0);
     }, 0);
 
+    const billsTotal = summary.periodBillsExpense;
+
     return {
       top: [
-        { label: 'Cash Available', value: `₹${cashAvailable.toLocaleString('en-IN')}`, sub: 'Real-time Bank Balance', icon: IndianRupee, color: 'bg-blue-500' },
-        { label: `Income (${periodTag})`, value: `₹${totalIncome.toLocaleString('en-IN')}`, sub: 'Period Inflow', icon: TrendingUp, color: 'bg-emerald-500' },
-        { label: 'Total Capital Raised', value: `₹${totalCapitalRaised.toLocaleString('en-IN')}`, sub: 'All-time Injections', icon: PiggyBank, color: 'bg-indigo-500' },
-        { label: `Expenses (${periodTag})`, value: `₹${totalExp.toLocaleString('en-IN')}`, sub: 'Period Outflow', icon: TrendingDown, color: 'bg-rose-500' },
+        {
+          label: 'Cash Available',
+          value: `₹${summary.cashAvailable.toLocaleString('en-IN')}`,
+          sub: 'Inflows + Capital - Outflows - Advances',
+          icon: IndianRupee,
+          color: 'bg-blue-500'
+        },
+        {
+          label: `Income (${periodTag})`,
+          value: `₹${summary.totalIncome.toLocaleString('en-IN')}`,
+          sub: 'Period Collections',
+          icon: TrendingUp,
+          color: 'bg-emerald-500'
+        },
+        {
+          label: 'Total Capital Raised',
+          value: `₹${summary.totalCapitalRaised.toLocaleString('en-IN')}`,
+          sub: summary.outstandingDebt > 0 ? `₹${summary.outstandingDebt.toLocaleString('en-IN')} debt outstanding` : 'All-time Injections',
+          icon: PiggyBank,
+          color: 'bg-indigo-500'
+        },
+        {
+          label: `Operating Exp. (${periodTag})`,
+          value: `₹${summary.totalExp.toLocaleString('en-IN')}`,
+          sub: `Claims ₹${summary.periodClaimsExpense.toLocaleString('en-IN')} + Bills ₹${summary.periodBillsExpense.toLocaleString('en-IN')}`,
+          icon: TrendingDown,
+          color: 'bg-rose-500'
+        },
       ],
       second: [
-        { label: `Net Profit (${periodTag})`, value: `₹${netProfit.toLocaleString('en-IN')}`, sub: 'Income - Expenses', icon: Activity, color: 'bg-indigo-600' },
-        { label: 'Pending Sales', value: `₹${pendingCustomerPayments.toLocaleString('en-IN')}`, sub: `${pendingSales.length} projects`, icon: Clock, color: 'bg-amber-500' },
-        { label: 'Liabilities', value: `₹${totalLiabilities.toLocaleString('en-IN')}`, sub: `₹${overdueLiabilities.toLocaleString('en-IN')} overdue`, icon: CreditCard, color: 'bg-rose-600' },
-        { label: 'Monthly Burn Rate', value: `₹${Math.round(monthlyBurnRate).toLocaleString('en-IN')}`, sub: `${runwayMonths.toFixed(1)} mo runway`, icon: Flame, color: 'bg-orange-500' },
-        { label: 'Budget Used', value: `${budgetUsedPercent.toFixed(1)}%`, sub: `of ₹${monthlyBudget.toLocaleString('en-IN')}`, icon: Percent, color: budgetUsedPercent > 80 ? 'bg-red-500' : 'bg-emerald-500' },
-        { label: 'Emp. Advances', value: `₹${empAdvances.toLocaleString('en-IN')}`, sub: `${pendingSettlements} pending`, icon: Wallet, color: 'bg-purple-500' },
+        { label: `Net Profit (${periodTag})`, value: `₹${summary.netProfit.toLocaleString('en-IN')}`, sub: 'Income - Operating Exp.', icon: Activity, color: 'bg-indigo-600' },
+        { label: 'Pending Receivables', value: `₹${summary.pendingCustomerPayments.toLocaleString('en-IN')}`, sub: `${summary.pendingSales.length} confirmed sales`, icon: Clock, color: 'bg-amber-500' },
+        { label: 'Payables / Liabilities', value: `₹${summary.totalLiabilities.toLocaleString('en-IN')}`, sub: `₹${summary.overdueLiabilities.toLocaleString('en-IN')} overdue`, icon: CreditCard, color: 'bg-rose-600' },
+        { label: 'Monthly Burn Rate', value: `₹${Math.round(summary.monthlyBurnRate).toLocaleString('en-IN')}`, sub: `${summary.runwayMonths.toFixed(1)} mo runway`, icon: Flame, color: 'bg-orange-500' },
+        { label: 'Budget Used (Month)', value: `${summary.budgetUsedPercent.toFixed(1)}%`, sub: `₹${summary.currentMonthExpenses.toLocaleString('en-IN')} of ₹${monthlyBudget.toLocaleString('en-IN')}`, icon: Percent, color: summary.budgetUsedPercent > 80 ? 'bg-red-500' : 'bg-emerald-500' },
+        { label: 'Emp. Advances', value: `₹${summary.outstandingAdvances.toLocaleString('en-IN')}`, sub: `${summary.pendingSettlements} pending`, icon: Wallet, color: 'bg-purple-500' },
       ],
       expenseBreakdown: [
         { label: 'Travel Allowance', value: `₹${travelTotal.toLocaleString('en-IN')}`, icon: TrendingUp, color: 'bg-blue-500' },
         { label: 'Food & Accommodation', value: `₹${foodAccTotal.toLocaleString('en-IN')}`, icon: Activity, color: 'bg-orange-500' },
-        { label: 'Purchases / Vendors', value: `₹${purchaseTotal.toLocaleString('en-IN')}`, icon: CreditCard, color: 'bg-emerald-500' },
+        { label: 'Purchases & Operating Bills', value: `₹${(purchaseTotal + billsTotal).toLocaleString('en-IN')}`, icon: CreditCard, color: 'bg-emerald-500' },
       ],
       alerts: [
-        ...(pendingCustomerPayments > 0 ? [{ type: 'warning', msg: `${pendingSales.length} pending customer payments totaling ₹${pendingCustomerPayments.toLocaleString('en-IN')}` }] : []),
-        ...(overdueLiabilities > 0 ? [{ type: 'error', msg: `₹${overdueLiabilities.toLocaleString('en-IN')} in overdue liabilities require immediate attention.` }] : []),
+        ...(summary.pendingCustomerPayments > 0 ? [{ type: 'warning', msg: `${summary.pendingSales.length} pending customer receivables totaling ₹${summary.pendingCustomerPayments.toLocaleString('en-IN')}` }] : []),
+        ...(summary.overdueLiabilities > 0 ? [{ type: 'error', msg: `₹${summary.overdueLiabilities.toLocaleString('en-IN')} in overdue liabilities require immediate attention.` }] : []),
         ...(teamExpenses.filter(e => e.status === 'Pending').length > 0 ? [{ type: 'info', msg: `${teamExpenses.filter(e => e.status === 'Pending').length} expense claims pending approval.` }] : []),
-        ...(budgetUsedPercent > 80 ? [{ type: 'error', msg: `Budget alert: ${budgetUsedPercent.toFixed(1)}% of monthly budget utilized.` }] : []),
-        ...(pendingSettlements > 0 ? [{ type: 'warning', msg: `${pendingSettlements} employee advances awaiting settlement.` }] : []),
+        ...(summary.budgetUsedPercent > 80 ? [{ type: 'error', msg: `Budget alert: ${summary.budgetUsedPercent.toFixed(1)}% of monthly budget utilized.` }] : []),
+        ...(summary.pendingSettlements > 0 ? [{ type: 'warning', msg: `${summary.pendingSettlements} employee advances awaiting settlement.` }] : []),
       ]
     };
-  }, [isFinanceRole, filteredPayments, filteredTeamExpenses, teamExpenses, allAdvances, sales, payments, liabilities, settings]);
+  }, [isFinanceRole, summary, filteredTeamExpenses, teamExpenses, settings, timeframe]);
 
   // Generate Chart Data
   const chartData = useMemo(() => {
-    let grouped: { [key: string]: { name: string, revenue: number, expenses: number, sortKey: number } } = {};
+    const grouped: { [key: string]: { name: string, revenue: number, expenses: number, sortKey: number } } = {};
     const isMonths = timeframe === '6m' || timeframe === 'all';
     const now = new Date();
 
@@ -202,19 +191,21 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
         grouped[key] = { name: key, revenue: 0, expenses: 0, sortKey: d.getTime() };
       }
     } else if (timeframe === 'all') {
-      let oldest = new Date(now.getFullYear(), 0, 1); // Default to start of current year
-      [...filteredPayments, ...filteredTeamExpenses.filter(e => e.status === 'Approved')].forEach(item => {
-        const d = new Date(item.date || item.createdAt || item.created_at);
-        if (d < oldest) oldest = d;
+      let oldest = new Date(now.getFullYear(), 0, 1);
+      [
+        ...filteredPayments.map(getPaymentEffectiveDate),
+        ...filteredTeamExpenses.map(getExpenseEffectiveDate),
+        ...filteredPaidBills.map(getLiabilityEffectiveDate)
+      ].forEach(d => {
+        if (!isNaN(d.getTime()) && d < oldest) oldest = d;
       });
       let current = new Date(oldest.getFullYear(), oldest.getMonth(), 1);
       const end = new Date(now.getFullYear(), now.getMonth(), 1);
-      
-      // Ensure at least 2 points for a line chart
+
       if (current.getTime() === end.getTime()) {
         current = new Date(oldest.getFullYear(), oldest.getMonth() - 1, 1);
       }
-      
+
       while (current <= end) {
         const key = format(current, 'MMM yyyy');
         grouped[key] = { name: key, revenue: 0, expenses: 0, sortKey: current.getTime() };
@@ -222,26 +213,26 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
       }
     }
 
-    const processItem = (item: any, type: 'revenue' | 'expenses') => {
-      const d = new Date(item.date || item.createdAt || item.created_at);
+    const processPoint = (d: Date, amt: number, type: 'revenue' | 'expenses') => {
+      if (isNaN(d.getTime())) return;
       const key = format(d, isMonths ? 'MMM yyyy' : 'dd MMM');
-      
       if (!grouped[key]) {
-        grouped[key] = { 
+        grouped[key] = {
           name: key,
-          revenue: 0, 
-          expenses: 0, 
-          sortKey: isMonths ? new Date(`1 ${key}`).getTime() : d.getTime() 
+          revenue: 0,
+          expenses: 0,
+          sortKey: isMonths ? new Date(d.getFullYear(), d.getMonth(), 1).getTime() : d.getTime()
         };
       }
-      grouped[key][type] += (item.amount || item.totalAmount || 0);
+      grouped[key][type] += amt;
     };
 
-    filteredPayments.forEach(p => processItem(p, 'revenue'));
-    filteredTeamExpenses.filter(e => e.status === 'Approved').forEach(e => processItem(e, 'expenses'));
-    
+    filteredPayments.forEach(p => processPoint(getPaymentEffectiveDate(p), Number(p.amount) || 0, 'revenue'));
+    filteredTeamExpenses.forEach(e => processPoint(getExpenseEffectiveDate(e), Number(e.totalAmount) || 0, 'expenses'));
+    filteredPaidBills.forEach(l => processPoint(getLiabilityEffectiveDate(l), Number(l.amount) || 0, 'expenses'));
+
     return Object.values(grouped).sort((a, b) => a.sortKey - b.sortKey).map(({ name, revenue, expenses }) => ({ name, revenue, expenses }));
-  }, [filteredPayments, filteredTeamExpenses, timeframe]);
+  }, [filteredPayments, filteredTeamExpenses, filteredPaidBills, timeframe]);
 
   return (
     <div className="space-y-6 md:space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 px-4 md:px-0 pb-20">
@@ -352,11 +343,11 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
                   <div className="flex gap-4 mt-2">
                     <div className="flex items-center gap-1.5 text-sm font-bold text-emerald-600">
                       <div className="w-2.5 h-2.5 rounded-full bg-emerald-500"></div>
-                      Total Income: ₹{filteredPayments.reduce((sum, p) => sum + (p.amount || 0), 0).toLocaleString()}
+                      Total Income: ₹{summary.totalIncome.toLocaleString('en-IN')}
                     </div>
                     <div className="flex items-center gap-1.5 text-sm font-bold text-rose-600">
                       <div className="w-2.5 h-2.5 rounded-full bg-rose-500"></div>
-                      Total Expenses: ₹{filteredTeamExpenses.filter(e => e.status === 'Approved').reduce((sum, e) => sum + (e.totalAmount || 0), 0).toLocaleString()}
+                      Operating Expenses: ₹{summary.totalExp.toLocaleString('en-IN')}
                     </div>
                   </div>
                 </div>
@@ -411,9 +402,13 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
               <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
                 <h3 className="text-lg font-black text-slate-800 mb-4">Recent Activity</h3>
                 <div className="space-y-4">
-                  {[...filteredPayments.map(p => ({...p, _type: 'payment'})), ...filteredTeamExpenses.map(e => ({...e, _type: 'expense'}))]
-                    .sort((a,b) => new Date(b.created_at || b.createdAt).getTime() - new Date(a.created_at || a.createdAt).getTime())
-                    .slice(0, 4)
+                  {[
+                    ...filteredPayments.map(p => ({ ...p, _type: 'payment', _dt: getPaymentEffectiveDate(p).getTime() })),
+                    ...filteredTeamExpenses.map(e => ({ ...e, _type: 'expense', _dt: getExpenseEffectiveDate(e).getTime() })),
+                    ...filteredPaidBills.map(l => ({ ...l, _type: 'bill', _dt: getLiabilityEffectiveDate(l).getTime() }))
+                  ]
+                    .sort((a, b) => b._dt - a._dt)
+                    .slice(0, 5)
                     .map((item, i) => (
                       <div key={i} className="flex items-center justify-between group">
                         <div className="flex items-center gap-3">
@@ -421,12 +416,18 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
                             {item._type === 'payment' ? <CreditCard size={16} /> : <ShoppingBag size={16} />}
                           </div>
                           <div>
-                            <p className="text-sm font-black text-slate-800 line-clamp-1">{item._type === 'payment' ? `Payment ${item.receipt_number}` : 'Expense Claim'}</p>
-                            <p className="text-xs font-medium text-slate-400">{format(new Date(item.created_at || item.createdAt), 'dd MMM yyyy')}</p>
+                            <p className="text-sm font-black text-slate-800 line-clamp-1">
+                              {item._type === 'payment'
+                                ? `Payment ${item.receipt_number}`
+                                : item._type === 'bill'
+                                  ? `Bill Paid: ${item.title}`
+                                  : 'Expense Claim'}
+                            </p>
+                            <p className="text-xs font-medium text-slate-400">{format(new Date(item._dt), 'dd MMM yyyy')}</p>
                           </div>
                         </div>
                         <div className={`font-black text-sm ${item._type === 'payment' ? 'text-emerald-600' : 'text-slate-800'}`}>
-                          {item._type === 'payment' ? '+' : '-'}₹{(item.amount || item.totalAmount || 0).toLocaleString()}
+                          {item._type === 'payment' ? '+' : '-'}₹{(item.amount || item.totalAmount || 0).toLocaleString('en-IN')}
                         </div>
                       </div>
                     ))
@@ -452,6 +453,7 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
           sales={sales}
           allAdvances={allAdvances}
           capital={capital}
+          liabilities={liabilities}
         />
       )}
     </div>

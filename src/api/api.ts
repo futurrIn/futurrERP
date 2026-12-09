@@ -9,6 +9,39 @@ if (!supabaseUrl || !supabaseAnonKey) {
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
+const recalculateSaleStatus = async (saleId: number) => {
+  const { data: sale } = await supabase
+    .from('sales')
+    .select('final_amount, status, dynamic_fields')
+    .eq('id', saleId)
+    .single();
+  if (!sale) return;
+
+  const { data: allPayments } = await supabase
+    .from('payments')
+    .select('amount, status')
+    .eq('sale_id', saleId);
+
+  const totalPaid = (allPayments || [])
+    .filter((p: any) => p.status !== 'Failed')
+    .reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+
+  const finalAmount = Number(sale.final_amount) || 0;
+  const isQuote = sale.status === 'Quotation' && sale.dynamic_fields?.mode === 'quotation';
+  let status = sale.status || 'Pending';
+  if (totalPaid >= finalAmount && finalAmount > 0) {
+    status = 'Paid';
+  } else if (totalPaid > 0) {
+    status = 'Partially Paid';
+  } else if (isQuote) {
+    status = 'Quotation';
+  } else {
+    status = 'Pending';
+  }
+
+  await supabase.from('sales').update({ status }).eq('id', saleId);
+};
+
 export const api = {
   // --- Auth ---
   signIn: async ({ email, password }: any) => {
@@ -436,14 +469,50 @@ export const api = {
   },
 
   closeAdvance: async (id: number) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data: current, error: getErr } = await supabase
+      .from('employee_advances')
+      .select('remaining_amount, written_off_amount')
+      .eq('id', id)
+      .single();
+    if (getErr) throw getErr;
+
+    const remaining = Number(current?.remaining_amount) || 0;
+    const newWrittenOff = (Number(current?.written_off_amount) || 0) + remaining;
+
+    let result;
     const { data, error } = await supabase
       .from('employee_advances')
-      .update({ status: 'Settled', remaining_amount: 0 })
+      .update({ status: 'Settled', remaining_amount: 0, written_off_amount: newWrittenOff })
       .eq('id', id)
       .select()
       .single();
-    if (error) throw error;
-    return data;
+
+    if (error) {
+      // Fallback if written_off_amount migration hasn't been applied yet
+      const { data: fallbackData, error: fallbackErr } = await supabase
+        .from('employee_advances')
+        .update({ status: 'Settled', remaining_amount: 0 })
+        .eq('id', id)
+        .select()
+        .single();
+      if (fallbackErr) throw fallbackErr;
+      result = fallbackData;
+    } else {
+      result = data;
+    }
+
+    if (remaining > 0) {
+      await supabase.from('advance_transactions').insert([{
+        advance_id: id,
+        type: 'Write-Off',
+        amount: remaining,
+        remarks: 'Advance closed / unreturned balance written off',
+        created_by: user?.id
+      }]);
+    }
+
+    return result;
   },
 
   deleteAdvance: async (id: number) => {
@@ -517,6 +586,7 @@ export const api = {
       .select()
       .single();
     if (error) throw error;
+    await recalculateSaleStatus(id);
     return updated;
   },
 
@@ -527,6 +597,40 @@ export const api = {
       .eq('id', id);
     if (error) throw error;
     return { success: true };
+  },
+
+  // --- Document Numbering ---
+  getNextDocumentNumber: async (mode: 'quotation' | 'invoice' | 'receipt') => {
+    try {
+      const { data, error } = await supabase.rpc('next_document_number', { p_mode: mode });
+      if (!error && data) return data as string;
+    } catch {
+      // Fall back to scanning existing numbers if RPC isn't deployed yet
+    }
+
+    const prefix = mode === 'quotation' ? 'QUO-FUT' : mode === 'receipt' ? 'REC-FUT' : 'INV-FUT';
+    let maxNum = 100;
+
+    const [{ data: salesData }, { data: paymentsData }] = await Promise.all([
+      supabase.from('sales').select('project_name, dynamic_fields'),
+      supabase.from('payments').select('receipt_number')
+    ]);
+
+    const extractNum = (str?: string | null) => {
+      if (!str || !str.startsWith(prefix)) return 0;
+      const tail = str.slice(prefix.length).replace(/^-/, '');
+      const parsed = parseInt(tail, 10);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+
+    (salesData || []).forEach((s: any) => {
+      maxNum = Math.max(maxNum, extractNum(s.project_name), extractNum(s.dynamic_fields?.documentNumber));
+    });
+    (paymentsData || []).forEach((p: any) => {
+      maxNum = Math.max(maxNum, extractNum(p.receipt_number));
+    });
+
+    return `${prefix}-${String(maxNum + 1).padStart(4, '0')}`;
   },
 
   // --- Payments ---
@@ -543,8 +647,8 @@ export const api = {
   createPayment: async (payment: any) => {
     const { data: { user } } = await supabase.auth.getUser();
     
-    // Create receipt number if not provided
-    const receiptNum = payment.receipt_number || `REC-${Date.now().toString().slice(-6)}`;
+    // Create sequential receipt number if not provided
+    const receiptNum = payment.receipt_number || await api.getNextDocumentNumber('receipt');
 
     const { data, error } = await supabase
       .from('payments')
@@ -554,14 +658,7 @@ export const api = {
     
     if (error) throw error;
 
-    // Update sale status logic
-    const { data: sale } = await supabase.from('sales').select('final_amount').eq('id', payment.sale_id).single();
-    if (sale) {
-      const { data: allPayments } = await supabase.from('payments').select('amount').eq('sale_id', payment.sale_id);
-      const totalPaid = (allPayments || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-      const status = totalPaid >= sale.final_amount ? 'Paid' : 'Partially Paid';
-      await supabase.from('sales').update({ status }).eq('id', payment.sale_id);
-    }
+    await recalculateSaleStatus(payment.sale_id);
 
     return data;
   },
@@ -611,8 +708,7 @@ export const api = {
       result = data;
     }
 
-    // Ensure sale status is marked as Paid
-    await supabase.from('sales').update({ status: 'Paid' }).eq('id', saleId);
+    await recalculateSaleStatus(saleId);
 
     return result;
   },
@@ -628,13 +724,7 @@ export const api = {
     
     if (error) throw error;
 
-    const { data: sale } = await supabase.from('sales').select('final_amount').eq('id', updatedPayment.sale_id).single();
-    if (sale) {
-      const { data: allPayments } = await supabase.from('payments').select('amount').eq('sale_id', updatedPayment.sale_id);
-      const totalPaid = (allPayments || []).reduce((sum, p) => sum + (p.amount || 0), 0);
-      const status = totalPaid >= sale.final_amount ? 'Paid' : 'Partially Paid';
-      await supabase.from('sales').update({ status }).eq('id', updatedPayment.sale_id);
-    }
+    await recalculateSaleStatus(updatedPayment.sale_id);
 
     return updatedPayment;
   },
@@ -651,24 +741,79 @@ export const api = {
 
   createLiability: async (liability: any) => {
     const { data: { user } } = await supabase.auth.getUser();
+    const today = new Date().toISOString().split('T')[0];
+    const enriched = {
+      ...liability,
+      is_loan_repayment: liability.category === 'Loan Repayments',
+      paid_date: liability.status === 'Paid' ? (liability.paid_date || today) : null,
+      created_by: user?.id
+    };
+
     const { data, error } = await supabase
       .from('liabilities')
-      .insert([{ ...liability, created_by: user?.id }])
+      .insert([enriched])
       .select()
       .single();
-    if (error) throw error;
+
+    if (error) {
+      // Fallback to base schema columns if accounting migration hasn't been run yet
+      const basePayload = {
+        title: liability.title,
+        category: liability.category,
+        amount: liability.amount,
+        due_date: liability.due_date,
+        status: liability.status || 'Pending',
+        notes: liability.notes || '',
+        created_by: user?.id
+      };
+      const { data: fbData, error: fbError } = await supabase
+        .from('liabilities')
+        .insert([basePayload])
+        .select()
+        .single();
+      if (fbError) throw fbError;
+      return fbData;
+    }
     return data;
   },
 
   updateLiability: async (id: number, liability: any) => {
     const { id: _, created_at, created_by, ...data } = liability;
+    const today = new Date().toISOString().split('T')[0];
+    const enriched = {
+      ...data,
+      updated_at: new Date().toISOString(),
+      ...(data.category !== undefined ? { is_loan_repayment: data.category === 'Loan Repayments' } : {}),
+      ...(data.status === 'Paid' ? { paid_date: data.paid_date || today } : data.status === 'Pending' ? { paid_date: null } : {})
+    };
+
     const { data: updated, error } = await supabase
       .from('liabilities')
-      .update(data)
+      .update(enriched)
       .eq('id', id)
       .select()
       .single();
-    if (error) throw error;
+
+    if (error) {
+      const basePayload: any = {
+        updated_at: new Date().toISOString()
+      };
+      if (data.title !== undefined) basePayload.title = data.title;
+      if (data.category !== undefined) basePayload.category = data.category;
+      if (data.amount !== undefined) basePayload.amount = data.amount;
+      if (data.due_date !== undefined) basePayload.due_date = data.due_date;
+      if (data.status !== undefined) basePayload.status = data.status;
+      if (data.notes !== undefined) basePayload.notes = data.notes;
+
+      const { data: fbUpdated, error: fbError } = await supabase
+        .from('liabilities')
+        .update(basePayload)
+        .eq('id', id)
+        .select()
+        .single();
+      if (fbError) throw fbError;
+      return fbUpdated;
+    }
     return updated;
   },
 

@@ -233,14 +233,20 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   }, [settings]);
 
   // Handle Mode Change (Quotation / Invoice / Receipt)
-  const handleModeChange = (newMode: DocumentMode) => {
+  const handleModeChange = async (newMode: DocumentMode) => {
     const prefix = newMode === 'quotation' ? 'QUO' : newMode === 'invoice' ? 'INV' : 'REC';
-    const randNum = Math.floor(100 + Math.random() * 900);
     setDocData(prev => ({
       ...prev,
       mode: newMode,
-      documentNumber: `${prefix}-FUT-${randNum}`
+      documentNumber: `${prefix}-FUT-...`
     }));
+    try {
+      const nextNum = await api.getNextDocumentNumber(newMode);
+      setDocData(prev => prev.mode === newMode ? { ...prev, documentNumber: nextNum } : prev);
+    } catch {
+      const randNum = Math.floor(100 + Math.random() * 900);
+      setDocData(prev => prev.mode === newMode ? { ...prev, documentNumber: `${prefix}-FUT-${randNum}` } : prev);
+    }
   };
 
   // Handle Loading a Customer or CRM Lead
@@ -323,17 +329,22 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   };
 
   // Reset document to default template
-  const handleResetTemplate = () => {
+  const handleResetTemplate = async () => {
     const base = getInitialDocData();
     const defaults = settings?.doc_defaults;
     const prefix = docData.mode === 'quotation' ? 'QUO' : docData.mode === 'invoice' ? 'INV' : 'REC';
-    const randNum = Math.floor(100 + Math.random() * 900);
+    let nextNum = `${prefix}-FUT-${Math.floor(100 + Math.random() * 900)}`;
+    try {
+      nextNum = await api.getNextDocumentNumber(docData.mode);
+    } catch {
+      // Keep fallback number
+    }
 
     const resetData: DocumentData = {
       ...base,
       id: undefined,
       mode: docData.mode,
-      documentNumber: `${prefix}-FUT-${randNum}`,
+      documentNumber: nextNum,
       termsAndConditions: defaults?.termsAndConditions || base.termsAndConditions,
       transportCharges: defaults?.transportCharges ?? base.transportCharges,
       gstType: defaults?.gstType || base.gstType,
@@ -383,19 +394,22 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   // Save/Sync into ERP (Supports update if editing past doc, or create if new)
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const sub = docData.items.reduce((s, i) => s + (i.amount || 0), 0);
-      const finalAmt = sub + (Number(docData.transportCharges) || 0) - (Number(docData.discount) || 0);
+      const docTotals = calculateDocumentTotals(docData);
 
-      const payload = {
+      const payload: any = {
         customer_id: docData.customerId || null,
-        category: docData.mode === 'quotation' ? 'Quotation / Proposal' : 'Product Sales',
+        category:
+          docData.mode === 'quotation'
+            ? 'Quotation / Proposal'
+            : docData.mode === 'receipt'
+              ? 'Receipt / Payment'
+              : 'Product Sales',
         service_product: docData.items.map(i => i.name).join(', ') || 'Robotics Services',
         project_name: docData.documentNumber,
-        amount: sub,
-        discount: docData.discount,
-        tax: docData.gstType === 'exempt' ? 0 : Math.round(finalAmt * 0.18),
-        final_amount: finalAmt,
-        status: docData.mode === 'receipt' ? 'Paid' : 'Pending',
+        amount: docTotals.subtotal,
+        discount: docTotals.discount,
+        tax: docTotals.totalTax,
+        final_amount: docTotals.grandTotal,
         dynamic_fields: {
           documentNumber: docData.documentNumber,
           mode: docData.mode,
@@ -427,6 +441,14 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         }
       };
 
+      if (docData.mode === 'quotation') {
+        payload.status = 'Quotation';
+      } else if (docData.mode === 'receipt') {
+        payload.status = 'Paid';
+      } else if (!docData.id) {
+        payload.status = 'Pending';
+      }
+
       let savedRecord: any;
       if (docData.id) {
         savedRecord = await api.updateSale(docData.id, payload);
@@ -442,7 +464,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       if (docData.mode === 'receipt' && targetSaleId) {
         try {
           await api.syncReceiptPayment(targetSaleId, {
-            amount: finalAmt,
+            amount: docTotals.grandTotal,
             receipt_number: docData.documentNumber,
             payment_method: docData.bankDetails?.bankName ? 'Bank Transfer' : 'UPI',
             transaction_id: docData.bookingRef || ''

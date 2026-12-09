@@ -4,6 +4,7 @@ import { api } from '../../api/api';
 import { Search, ExternalLink, Calendar, CheckCircle2, Clock, Edit } from 'lucide-react';
 import { format } from 'date-fns';
 import NewSale from './NewSale';
+import { isUnconvertedQuotation } from '../../utils/accounting';
 
 const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId: number) => void }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -89,10 +90,11 @@ const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId:
                     <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold ${
                       sale.status === 'Paid' ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' :
                       sale.status === 'Partially Paid' ? 'bg-amber-50 text-amber-600 border border-amber-200' :
+                      isUnconvertedQuotation(sale) ? 'bg-purple-50 text-purple-600 border border-purple-200' :
                       'bg-slate-100 text-slate-600 border border-slate-200'
                     }`}>
                       {sale.status === 'Paid' ? <CheckCircle2 size={12} /> : <Clock size={12} />}
-                      {sale.status}
+                      {isUnconvertedQuotation(sale) ? 'Quotation' : sale.status}
                     </span>
                   </td>
                   <td className="p-4 text-right space-x-2">

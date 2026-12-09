@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/api';
-import { CreditCard, PlusCircle, Search, Calendar, AlertCircle, Edit, Trash2 } from 'lucide-react';
+import { CreditCard, PlusCircle, Search, Calendar, AlertCircle, Edit, Trash2, CheckCircle2 } from 'lucide-react';
 import { format, isPast } from 'date-fns';
 import { toast } from 'react-hot-toast';
 import { useForm } from 'react-hook-form';
@@ -34,9 +34,17 @@ const LiabilityManager = () => {
       amount: 0,
       due_date: format(new Date(), 'yyyy-MM-dd'),
       status: 'Pending',
+      paid_date: format(new Date(), 'yyyy-MM-dd'),
+      payment_method: 'Bank Transfer',
+      transaction_id: '',
+      vendor_name: '',
+      bill_number: '',
+      gst_amount: 0,
       notes: ''
     }
   });
+
+  const watchedStatus = watch('status');
 
   const mutation = useMutation({
     mutationFn: (data: any) => {
@@ -53,6 +61,18 @@ const LiabilityManager = () => {
     onError: (err: any) => toast.error(err.message)
   });
 
+  const markPaidMutation = useMutation({
+    mutationFn: (item: any) => api.updateLiability(item.id, {
+      status: 'Paid',
+      paid_date: format(new Date(), 'yyyy-MM-dd')
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['liabilities'] });
+      toast.success('Liability marked as Paid and reflected in cash & expenses');
+    },
+    onError: (err: any) => toast.error(err.message)
+  });
+
   const deleteMutation = useMutation({
     mutationFn: api.deleteLiability,
     onSuccess: () => {
@@ -64,7 +84,9 @@ const LiabilityManager = () => {
   const onSubmit = (data: any) => {
     mutation.mutate({
       ...data,
-      amount: Number(data.amount)
+      amount: Number(data.amount) || 0,
+      gst_amount: Number(data.gst_amount) || 0,
+      paid_date: data.status === 'Paid' ? (data.paid_date || format(new Date(), 'yyyy-MM-dd')) : null
     });
   };
 
@@ -76,6 +98,12 @@ const LiabilityManager = () => {
       amount: item.amount,
       due_date: item.due_date,
       status: item.status,
+      paid_date: item.paid_date || format(new Date(), 'yyyy-MM-dd'),
+      payment_method: item.payment_method || 'Bank Transfer',
+      transaction_id: item.transaction_id || '',
+      vendor_name: item.vendor_name || '',
+      bill_number: item.bill_number || '',
+      gst_amount: item.gst_amount || 0,
       notes: item.notes || ''
     });
     setShowForm(true);
@@ -157,6 +185,40 @@ const LiabilityManager = () => {
                 </select>
               </div>
               <div className="space-y-2">
+                <label className="text-sm font-bold text-slate-700">Vendor / Payee (Optional)</label>
+                <input {...register('vendor_name')} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none" placeholder="e.g. Landlord / AWS / Vendor" />
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-bold text-slate-700">Bill / Invoice No. (Optional)</label>
+                <input {...register('bill_number')} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none" placeholder="e.g. BILL-2026-041" />
+              </div>
+              <div className="space-y-2">
+                <label className="text-sm font-bold text-slate-700">Input GST Included (₹)</label>
+                <input type="number" step="0.01" {...register('gst_amount')} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none" placeholder="0" />
+              </div>
+              {watchedStatus === 'Paid' && (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-sm font-bold text-slate-700">Paid Date</label>
+                    <input type="date" {...register('paid_date')} className="w-full px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl outline-none" />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-bold text-slate-700">Payment Method</label>
+                    <select {...register('payment_method')} className="w-full px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl outline-none">
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="UPI">UPI</option>
+                      <option value="Cash">Cash</option>
+                      <option value="Card">Card</option>
+                      <option value="Cheque">Cheque</option>
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-bold text-slate-700">Transaction / UTR Ref</label>
+                    <input {...register('transaction_id')} className="w-full px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl outline-none" placeholder="UTR / Ref No." />
+                  </div>
+                </>
+              )}
+              <div className="space-y-2 md:col-span-2">
                 <label className="text-sm font-bold text-slate-700">Notes (Optional)</label>
                 <input {...register('notes')} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none" />
               </div>
@@ -227,6 +289,16 @@ const LiabilityManager = () => {
                       </span>
                     </td>
                     <td className="p-4 text-right space-x-2">
+                      {item.status === 'Pending' && (
+                        <button
+                          onClick={() => markPaidMutation.mutate(item)}
+                          disabled={markPaidMutation.isPending}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors"
+                          title="Mark as Paid"
+                        >
+                          <CheckCircle2 size={14} /> Mark Paid
+                        </button>
+                      )}
                       <button onClick={() => handleEdit(item)} className="p-2 text-slate-400 hover:text-indigo-600 bg-slate-50 hover:bg-indigo-50 rounded-lg transition-colors">
                         <Edit size={16} />
                       </button>

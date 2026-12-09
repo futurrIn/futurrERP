@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/api';
 import { ArrowLeft, User, Phone, Mail, Building2, GraduationCap, Building, Briefcase, FileText, CheckCircle2, IndianRupee, Clock, Calendar } from 'lucide-react';
 import { format } from 'date-fns';
+import { isUnconvertedQuotation } from '../../utils/accounting';
 
 const CustomerProfile = ({ customerId, onBack }: { customerId: number, onBack: () => void }) => {
   const [activeTab, setActiveTab] = useState('overview');
@@ -29,12 +30,13 @@ const CustomerProfile = ({ customerId, onBack }: { customerId: number, onBack: (
   }
 
   const sales = allSales.filter((s: any) => s.customer_id === customerId);
+  const confirmedSales = sales.filter((s: any) => !isUnconvertedQuotation(s));
   const saleIds = sales.map((s: any) => s.id);
   const payments = allPayments.filter((p: any) => saleIds.includes(p.sale_id));
 
-  const totalRevenue = sales.reduce((sum: number, s: any) => sum + (s.final_amount || 0), 0);
+  const totalRevenue = confirmedSales.reduce((sum: number, s: any) => sum + (s.final_amount || 0), 0);
   const totalPaid = payments.reduce((sum: number, p: any) => sum + (p.amount || 0), 0);
-  const outstanding = totalRevenue - totalPaid;
+  const outstanding = Math.max(0, totalRevenue - totalPaid);
 
   const type = customer.customer_type || 'Individual';
   const df = customer.dynamic_fields || {};
