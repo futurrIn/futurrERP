@@ -14,7 +14,7 @@ import {
 import { format, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
 import { toast } from 'react-hot-toast';
-import { getLiabilityEffectiveDate, isLoanRepaymentLiability } from '../../utils/accounting';
+import { getLiabilityEffectiveDate, isLiabilityAlreadyInExpenses, isLoanRepaymentLiability } from '../../utils/accounting';
 
 interface MonthlyFinancialExportModalProps {
   isOpen: boolean;
@@ -115,9 +115,9 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
     // Filter Capital
     const validCapital = capital.filter(c => matchesMonth(parseItemDate(c)));
 
-    // Filter Paid Liabilities (Operating Bills vs Loan Repayments)
+    // Filter Paid Liabilities (Operating Bills vs Loan Repayments, excluding items already logged in Expenses)
     const validPaidLiabilities = liabilities.filter(l => {
-      if (l.status !== 'Paid') return false;
+      if (l.status !== 'Paid' || isLiabilityAlreadyInExpenses(l)) return false;
       return matchesMonth(getLiabilityEffectiveDate(l));
     });
     const validPaidOperatingBills = validPaidLiabilities.filter(l => !isLoanRepaymentLiability(l));
@@ -472,6 +472,7 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
         'Amount (₹)': Number(l.amount) || 0,
         'Input GST (₹)': Number(l.gst_amount) || 0,
         'Status': l.status,
+        'Already in Expenses': isLiabilityAlreadyInExpenses(l) ? 'Yes' : 'No',
         'Method': l.payment_method || '-',
         'Reference': l.transaction_id || '-'
       }));

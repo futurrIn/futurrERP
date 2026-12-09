@@ -5,6 +5,7 @@ import { CreditCard, PlusCircle, Search, Calendar, AlertCircle, Edit, Trash2, Ch
 import { format, isPast } from 'date-fns';
 import { toast } from 'react-hot-toast';
 import { useForm } from 'react-hook-form';
+import { isLiabilityAlreadyInExpenses } from '../../utils/accounting';
 
 const LIABILITY_CATEGORIES = [
   'Vendor Payments',
@@ -40,6 +41,7 @@ const LiabilityManager = () => {
       vendor_name: '',
       bill_number: '',
       gst_amount: 0,
+      recorded_in_expenses: false,
       notes: ''
     }
   });
@@ -104,6 +106,7 @@ const LiabilityManager = () => {
       vendor_name: item.vendor_name || '',
       bill_number: item.bill_number || '',
       gst_amount: item.gst_amount || 0,
+      recorded_in_expenses: Boolean(item.recorded_in_expenses),
       notes: item.notes || ''
     });
     setShowForm(true);
@@ -216,6 +219,12 @@ const LiabilityManager = () => {
                     <label className="text-sm font-bold text-slate-700">Transaction / UTR Ref</label>
                     <input {...register('transaction_id')} className="w-full px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl outline-none" placeholder="UTR / Ref No." />
                   </div>
+                  <div className="space-y-1 md:col-span-2 flex items-center gap-2.5 pt-1">
+                    <input type="checkbox" id="recorded_in_expenses" {...register('recorded_in_expenses')} className="w-4 h-4 accent-indigo-600 rounded" />
+                    <label htmlFor="recorded_in_expenses" className="text-xs font-bold text-slate-700 cursor-pointer">
+                      Already recorded in Expense Claims (check to avoid double-counting Cash &amp; Burn Rate)
+                    </label>
+                  </div>
                 </>
               )}
               <div className="space-y-2 md:col-span-2">
@@ -267,6 +276,11 @@ const LiabilityManager = () => {
                       <div className="flex items-center gap-2">
                         {overdue && <AlertCircle size={16} className="text-rose-500" />}
                         {item.title}
+                        {isLiabilityAlreadyInExpenses(item) && (
+                          <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded text-[10px] font-bold">
+                            Linked to Expense
+                          </span>
+                        )}
                       </div>
                       {item.notes && <div className="text-xs text-slate-500 font-normal mt-0.5">{item.notes}</div>}
                     </td>

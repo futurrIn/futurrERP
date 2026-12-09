@@ -35,6 +35,15 @@ export function isLoanRepaymentLiability(liability: any): boolean {
 }
 
 /**
+ * Returns true if a paid liability was already logged in the expenses table
+ * so it is excluded from cash/P&L deductions to prevent double-counting.
+ */
+export function isLiabilityAlreadyInExpenses(liability: any): boolean {
+  if (!liability) return false;
+  return Boolean(liability.recorded_in_expenses || liability.linked_expense_id);
+}
+
+/**
  * Returns the date used to place a liability payment in cash-flow & P&L timelines.
  */
 export function getLiabilityEffectiveDate(liability: any): Date {
@@ -89,7 +98,7 @@ export function computeFinancialSummary({
 }) {
   const completedPayments = payments.filter((p: any) => p.status !== 'Failed');
   const approvedExpenses = teamExpenses.filter((e: any) => e.status === 'Approved');
-  const paidLiabilities = liabilities.filter((l: any) => l.status === 'Paid');
+  const paidLiabilities = liabilities.filter((l: any) => l.status === 'Paid' && !isLiabilityAlreadyInExpenses(l));
   const paidOperatingLiabilities = paidLiabilities.filter((l: any) => !isLoanRepaymentLiability(l));
   const paidLoanRepayments = paidLiabilities.filter((l: any) => isLoanRepaymentLiability(l));
 

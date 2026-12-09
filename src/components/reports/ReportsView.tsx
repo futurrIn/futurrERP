@@ -8,6 +8,7 @@ import {
   getExpenseEffectiveDate,
   getLiabilityEffectiveDate,
   getPaymentEffectiveDate,
+  isLiabilityAlreadyInExpenses,
   isLoanRepaymentLiability,
   isUnconvertedQuotation
 } from '../../utils/accounting';
@@ -49,7 +50,10 @@ const ReportsView = () => {
   );
 
   const paidOperatingBills = useMemo(
-    () => filteredLiabilities.filter((l: any) => l.status === 'Paid' && !isLoanRepaymentLiability(l)),
+    () =>
+      filteredLiabilities.filter(
+        (l: any) => l.status === 'Paid' && !isLoanRepaymentLiability(l) && !isLiabilityAlreadyInExpenses(l)
+      ),
     [filteredLiabilities]
   );
 
