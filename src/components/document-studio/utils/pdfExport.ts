@@ -2,6 +2,113 @@ import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas-pro';
 import { toast } from 'react-hot-toast';
 
+const COMPUTED_STYLE_PROPS = [
+  'boxSizing',
+  'display',
+  'position',
+  'flexDirection',
+  'flexWrap',
+  'justifyContent',
+  'alignItems',
+  'alignContent',
+  'alignSelf',
+  'flexGrow',
+  'flexShrink',
+  'flexBasis',
+  'gap',
+  'rowGap',
+  'columnGap',
+  'paddingTop',
+  'paddingRight',
+  'paddingBottom',
+  'paddingLeft',
+  'marginTop',
+  'marginRight',
+  'marginBottom',
+  'marginLeft',
+  'borderTopWidth',
+  'borderRightWidth',
+  'borderBottomWidth',
+  'borderLeftWidth',
+  'borderTopStyle',
+  'borderRightStyle',
+  'borderBottomStyle',
+  'borderLeftStyle',
+  'borderTopColor',
+  'borderRightColor',
+  'borderBottomColor',
+  'borderLeftColor',
+  'borderTopLeftRadius',
+  'borderTopRightRadius',
+  'borderBottomRightRadius',
+  'borderBottomLeftRadius',
+  'borderCollapse',
+  'borderSpacing',
+  'tableLayout',
+  'fontFamily',
+  'fontSize',
+  'fontWeight',
+  'fontStyle',
+  'lineHeight',
+  'letterSpacing',
+  'wordSpacing',
+  'textAlign',
+  'textTransform',
+  'textDecorationLine',
+  'whiteSpace',
+  'verticalAlign',
+  'color',
+  'backgroundColor',
+  'backgroundImage',
+  'backgroundSize',
+  'backgroundPosition',
+  'backgroundRepeat',
+  'boxShadow',
+  'opacity',
+  'overflow',
+  'overflowX',
+  'overflowY'
+] as const;
+
+/**
+ * Copies resolved computed styles from the live source DOM subtree onto the
+ * cloned DOM subtree so Tailwind CSS v4 (@layer utilities / CSS variables)
+ * renders identically inside html2canvas-pro's isolated iframe.
+ */
+function syncComputedStylesToClone(sourceRoot: HTMLElement, clonedRoot: HTMLElement): void {
+  const walk = (src: Element, dst: Element, isRoot: boolean) => {
+    if (!isRoot && src instanceof HTMLElement && dst instanceof HTMLElement) {
+      const computed = window.getComputedStyle(src);
+      for (const prop of COMPUTED_STYLE_PROPS) {
+        const val = computed[prop];
+        if (val !== undefined && val !== '') {
+          (dst.style as any)[prop] = val;
+        }
+      }
+
+      // Preserve explicit measured column widths on table cells
+      if (src.tagName === 'TH' || src.tagName === 'TD') {
+        const rect = src.getBoundingClientRect();
+        if (rect.width > 0) {
+          dst.style.width = `${rect.width}px`;
+        }
+      }
+    }
+
+    const srcChildren = Array.from(src.children);
+    const dstChildren = Array.from(dst.children).filter(
+      (el) => !el.tagName.toUpperCase().startsWith('HTML2CANVAS')
+    );
+
+    const count = Math.min(srcChildren.length, dstChildren.length);
+    for (let i = 0; i < count; i++) {
+      walk(srcChildren[i], dstChildren[i], false);
+    }
+  };
+
+  walk(sourceRoot, clonedRoot, true);
+}
+
 export async function exportA4PDF(elementId: string, filename: string): Promise<boolean> {
   const toastId = toast.loading('Rendering high-clarity A4 PDF...');
 
@@ -90,7 +197,13 @@ export async function exportA4PDF(elementId: string, filename: string): Promise<
             cur = cur.parentElement;
           }
 
+          // Copy live Chrome-computed Tailwind v4 styles into the clone before bounding overrides
+          syncComputedStylesToClone(pageEl, clonedEl);
+
           // Enforce exact A4 bounding box on the cloned page
+          clonedEl.style.display = 'flex';
+          clonedEl.style.flexDirection = 'column';
+          clonedEl.style.justifyContent = 'space-between';
           clonedEl.style.width = '794px';
           clonedEl.style.height = '1123px';
           clonedEl.style.minHeight = '1123px';
@@ -99,6 +212,7 @@ export async function exportA4PDF(elementId: string, filename: string): Promise<
           clonedEl.style.boxSizing = 'border-box';
           clonedEl.style.margin = '0px';
           clonedEl.style.padding = '0px';
+          clonedEl.style.backgroundColor = '#ffffff';
 
           // Enforce clean typography & font stack
           clonedEl.style.fontFamily = '"Segoe UI", Roboto, -apple-system, BlinkMacSystemFont, Arial, sans-serif';
@@ -113,7 +227,6 @@ export async function exportA4PDF(elementId: string, filename: string): Promise<
             const src = img.src || '';
 
             if (alt.includes('logo') || src.includes('logo')) {
-              // Logo: max 36px inside 56px padded box
               img.style.width = '36px';
               img.style.height = '36px';
               img.style.maxWidth = '36px';
@@ -123,7 +236,6 @@ export async function exportA4PDF(elementId: string, filename: string): Promise<
               img.width = 36;
               img.height = 36;
             } else if (alt.includes('signature') || src.startsWith('data:image')) {
-              // Signature: max 40px height, max 180px width
               img.style.maxHeight = '40px';
               img.style.maxWidth = '180px';
               img.style.height = '40px';
@@ -150,11 +262,9 @@ export async function exportA4PDF(elementId: string, filename: string): Promise<
       // Fit inside 210 x 297 mm preserving aspect ratio exactly
       if (Math.abs(canvasAspect - targetAspect) > 0.005) {
         if (canvasAspect > targetAspect) {
-          // Canvas is slightly wider than A4
           renderHeight = pdfWidth / canvasAspect;
           offsetY = (pdfHeight - renderHeight) / 2;
         } else {
-          // Canvas is slightly taller than A4
           renderWidth = pdfHeight * canvasAspect;
           offsetX = (pdfWidth - renderWidth) / 2;
         }

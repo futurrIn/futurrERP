@@ -181,15 +181,20 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
 
                     {/* Client & Booking Metadata Section */}
                     <div
-                      className="px-7 py-3.5 grid grid-cols-2 gap-8"
+                      className="px-7 py-3.5 flex items-start justify-between gap-8"
                       style={{
+                        display: 'flex',
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        gap: '32px',
+                        padding: '14px 28px',
                         backgroundColor: '#f8fafc',
                         borderBottom: '1px solid #e2e8f0',
                         color: '#0f172a'
                       }}
                     >
                       {/* Left: Billed / Quoted To */}
-                      <div>
+                      <div style={{ flex: '1 1 55%', minWidth: 0 }}>
                         <span className="text-[10px] font-black uppercase tracking-widest block mb-1.5" style={{ color: '#64748b' }}>
                           {data.mode === 'invoice' ? 'BILLED TO:' : data.mode === 'receipt' ? 'RECEIVED FROM:' : 'BILLED / QUOTED TO:'}
                         </span>
@@ -220,7 +225,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                       </div>
 
                       {/* Right: Booking & Dispatch Reference */}
-                      <div>
+                      <div style={{ flex: '1 1 45%', minWidth: 0 }}>
                         <span className="text-[10px] font-black uppercase tracking-widest block mb-1.5" style={{ color: '#64748b' }}>
                           BOOKING &amp; DISPATCH REFERENCE:
                         </span>
@@ -406,9 +411,19 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
 
                 {/* Terms & Totals Split Grid - STRICTLY RENDERED ON LAST PAGE ONLY */}
                 {page.isLastPage && (
-                  <div className="px-7 pt-3 pb-3 grid grid-cols-12 gap-6">
-                    {/* Left Column: Terms & Banking Details (7 cols) */}
-                    <div className="col-span-7 space-y-2">
+                  <div
+                    className="px-7 pt-3 pb-3 flex items-start justify-between gap-6"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      gap: '24px',
+                      padding: '12px 28px'
+                    }}
+                  >
+                    {/* Left Column: Terms & Banking Details */}
+                    <div className="space-y-2" style={{ flex: '1 1 56%', minWidth: 0 }}>
                       <div>
                         <span className="text-[11px] font-black uppercase tracking-wider block mb-1" style={{ color: '#0f172a' }}>
                           Terms &amp; Banking Details:
@@ -440,8 +455,8 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                       )}
                     </div>
 
-                    {/* Right Column: Financial Summary Box (5 cols) */}
-                    <div className="col-span-5">
+                    {/* Right Column: Financial Summary Box */}
+                    <div style={{ flex: '0 0 42%', width: '42%' }}>
                       <div
                         className="rounded-xl p-3 space-y-1.5"
                         style={{
