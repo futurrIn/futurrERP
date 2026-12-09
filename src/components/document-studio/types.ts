@@ -30,8 +30,22 @@ export interface BankDetails {
   upiId: string;
 }
 
+export interface PaymentReceiptSummary {
+  isPartialPayment: boolean;
+  invoiceNumber: string;
+  invoiceTotal: number;
+  paidThisReceipt: number;
+  totalPaidToDate: number;
+  balanceRemaining: number;
+  paymentMethod?: string;
+  transactionId?: string;
+  installmentLabel?: string;
+}
+
 export interface DocumentData {
   id?: number; // database record ID when editing an existing document
+  isPaymentReceiptView?: boolean;
+  paymentSummary?: PaymentReceiptSummary;
   mode: DocumentMode;
   documentNumber: string;
   issueDate: string;

@@ -37,8 +37,8 @@ export const PastDocumentsModal: React.FC<PastDocumentsModalProps> = ({
   const [filterMode, setFilterMode] = useState<string>('all');
 
   const { data: sales = [], isLoading } = useQuery({
-    queryKey: ['sales'],
-    queryFn: api.getSales,
+    queryKey: ['sales-documents'],
+    queryFn: api.getSalesDocuments,
     enabled: isOpen
   });
 
@@ -46,6 +46,7 @@ export const PastDocumentsModal: React.FC<PastDocumentsModalProps> = ({
     mutationFn: (id: number) => api.deleteSale(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
       toast.success('Document deleted successfully');
     },
     onError: (err: any) => {

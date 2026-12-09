@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/api';
-import { Users, Search, PlusCircle, User, Phone, Mail, FileText, Edit, ChevronRight, Building2, GraduationCap, Building } from 'lucide-react';
+import { Users, Search, PlusCircle, User, Phone, Mail, Edit, ChevronRight, Building2, GraduationCap, Building, Loader2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useForm } from 'react-hook-form';
+import { isUnconvertedQuotation } from '../../utils/accounting';
 
 const CUSTOMER_TYPES = [
   'Individual',
@@ -82,15 +83,41 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
     setShowForm(true);
   };
 
-  const filtered = customers.filter((c: any) => {
-    const matchesSearch = c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.company?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.email?.toLowerCase().includes(searchTerm.toLowerCase());
-    
-    const matchesCategory = activeCategory ? (c.customer_type || 'Individual') === activeCategory : true;
+  // Pre-index confirmed sales by customer_id once instead of filtering inside render loop
+  const salesStatsByCustomer = useMemo(() => {
+    const map = new Map<any, { revenue: number; count: number }>();
+    sales.forEach((s: any) => {
+      if (!s.customer_id || isUnconvertedQuotation(s)) return;
+      const prev = map.get(s.customer_id) || { revenue: 0, count: 0 };
+      prev.revenue += Number(s.final_amount) || 0;
+      prev.count += 1;
+      map.set(s.customer_id, prev);
+    });
+    return map;
+  }, [sales]);
 
-    return matchesSearch && matchesCategory;
-  });
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    customers.forEach((c: any) => {
+      const t = c.customer_type || 'Individual';
+      counts[t] = (counts[t] || 0) + 1;
+    });
+    return counts;
+  }, [customers]);
+
+  const filtered = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return customers.filter((c: any) => {
+      const matchesSearch =
+        !q ||
+        c.name?.toLowerCase().includes(q) ||
+        c.company?.toLowerCase().includes(q) ||
+        c.email?.toLowerCase().includes(q) ||
+        c.phone?.toLowerCase().includes(q);
+      const matchesCategory = activeCategory ? (c.customer_type || 'Individual') === activeCategory : true;
+      return matchesSearch && matchesCategory;
+    });
+  }, [customers, searchTerm, activeCategory]);
 
   const getCategoryIcon = (type: string) => {
     switch(type) {
@@ -280,7 +307,7 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
       {/* Category Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {CUSTOMER_TYPES.filter(t => t !== 'Vendor / Supplier').map(type => {
-          const count = customers.filter((c: any) => (c.customer_type || 'Individual') === type).length;
+          const count = categoryCounts[type] || 0;
           return (
             <div 
               key={type} 
@@ -316,6 +343,12 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
           </div>
         </div>
         
+        {isLoading && customers.length === 0 ? (
+          <div className="p-12 flex items-center justify-center gap-2 text-slate-400 text-sm font-semibold">
+            <Loader2 className="animate-spin text-indigo-600" size={20} />
+            Loading customers...
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead className="bg-slate-50/50 border-b border-slate-200">
@@ -329,8 +362,8 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.map((c: any) => {
-                const customerSales = sales.filter((s: any) => s.customer_id === c.id);
-                const totalRev = customerSales.reduce((sum: number, s: any) => sum + (s.final_amount || 0), 0);
+                const stats = salesStatsByCustomer.get(c.id) || { revenue: 0, count: 0 };
+                const totalRev = stats.revenue;
                 const type = c.customer_type || 'Individual';
                 
                 return (
@@ -364,7 +397,7 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
                     </td>
                     <td className="p-4 text-right">
                       <div className="text-sm font-black text-emerald-600">₹{totalRev.toLocaleString('en-IN')}</div>
-                      <div className="text-xs text-slate-400 font-medium mt-0.5">{customerSales.length} Projects</div>
+                      <div className="text-xs text-slate-400 font-medium mt-0.5">{stats.count} Projects</div>
                     </td>
                     <td className="p-4 px-6 text-right">
                       <div className="flex items-center justify-end gap-2">
@@ -399,6 +432,7 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
             </tbody>
           </table>
         </div>
+        )}
       </div>
     </div>
   );

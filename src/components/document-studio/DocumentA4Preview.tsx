@@ -498,9 +498,55 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
 
                         <div className="text-[9.5px] text-center italic mt-0.5" style={{ color: '#94a3b8', wordSpacing: '0.04em' }}>
                           {data.gstType === 'exempt'
-                            ? '* GST Not Applicable (Exempt / Nil)'
-                            : '* Inclusive of 18% Applicable GST'}
+                            ? data.paymentSummary
+                              ? '* Official Payment Receipt (Taxes reflected on Parent Invoice)'
+                              : '* GST Not Applicable (Exempt / Nil)'
+                            : `* Inclusive of ${data.gstRate || 18}% Applicable GST`}
                         </div>
+
+                        {data.mode === 'receipt' && data.paymentSummary && (
+                          <div
+                            className="mt-2 pt-2 space-y-1 text-[10.5px]"
+                            style={{ borderTop: '1px dashed #cbd5e1' }}
+                          >
+                            <div className="flex justify-between items-center">
+                              <span className="font-bold uppercase tracking-wider text-[9px]" style={{ color: '#6d28d9' }}>
+                                {data.paymentSummary.installmentLabel || (data.paymentSummary.isPartialPayment ? 'Partial Payment' : 'Full Settlement')}
+                              </span>
+                              <span className="font-mono font-bold text-[10px]" style={{ color: '#334155' }}>
+                                Ref: {data.paymentSummary.invoiceNumber}
+                              </span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span style={{ color: '#64748b' }}>Invoice Total:</span>
+                              <span className="font-mono font-bold" style={{ color: '#0f172a' }}>
+                                ₹{formatINR(data.paymentSummary.invoiceTotal)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                              <span style={{ color: '#64748b' }}>Total Paid to Date:</span>
+                              <span className="font-mono font-bold" style={{ color: '#059669' }}>
+                                ₹{formatINR(data.paymentSummary.totalPaidToDate)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between items-center pt-0.5">
+                              <span className="font-bold" style={{ color: data.paymentSummary.balanceRemaining > 0 ? '#d97706' : '#059669' }}>
+                                Balance Remaining:
+                              </span>
+                              <span className="font-mono font-black" style={{ color: data.paymentSummary.balanceRemaining > 0 ? '#d97706' : '#059669' }}>
+                                {data.paymentSummary.balanceRemaining > 0
+                                  ? `₹${formatINR(data.paymentSummary.balanceRemaining)}`
+                                  : 'PAID IN FULL'}
+                              </span>
+                            </div>
+                            {data.paymentSummary.paymentMethod && (
+                              <div className="text-[9.5px] pt-0.5" style={{ color: '#64748b' }}>
+                                Paid via <span className="font-bold" style={{ color: '#0f172a' }}>{data.paymentSummary.paymentMethod}</span>
+                                {data.paymentSummary.transactionId ? ` • UTR/Ref: ${data.paymentSummary.transactionId}` : ''}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>

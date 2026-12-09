@@ -556,14 +556,35 @@ export const api = {
   },
 
   // --- Sales ---
+  // Lightweight projection for fast list, dashboard, and customer rendering (excludes heavy dynamic_fields/base64 docs)
   getSales: async () => {
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data, error } = await supabase
+      .from('sales')
+      .select('id, customer_id, category, service_product, project_name, assigned_to, description, amount, discount, tax, final_amount, status, created_by, created_at, updated_at, customers(id, name, company, phone, email, gst, customer_type)')
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  },
+
+  // Full sales query including dynamic_fields (used only by Past Documents Archive)
+  getSalesDocuments: async () => {
     const { data, error } = await supabase
       .from('sales')
       .select('*, customers(*)')
       .order('created_at', { ascending: false });
     if (error) throw error;
     return data || [];
+  },
+
+  // Fetch single sale with full dynamic_fields on demand (for editing or opening Doc Receipt)
+  getSaleById: async (id: number) => {
+    const { data, error } = await supabase
+      .from('sales')
+      .select('*, customers(*)')
+      .eq('id', id)
+      .single();
+    if (error) throw error;
+    return data;
   },
 
   createSale: async (sale: any) => {

@@ -180,11 +180,21 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     }
   };
 
-  // Run auto-fit on initial mount and on window resize
+  // Run auto-fit on initial mount and on window resize; also ensure fresh drafts get a sequential number
   useEffect(() => {
     handleAutoFit();
     const onResize = () => handleAutoFit();
     window.addEventListener('resize', onResize);
+
+    const hasSavedDraft = Boolean(localStorage.getItem('futurr_doc_studio_draft'));
+    if (!hasSavedDraft && !initialData) {
+      api.getNextDocumentNumber('quotation')
+        .then((nextNum) => {
+          setDocData(prev => (prev.id || prev.isPaymentReceiptView) ? prev : { ...prev, documentNumber: nextNum });
+        })
+        .catch(() => {});
+    }
+
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
@@ -237,6 +247,8 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     const prefix = newMode === 'quotation' ? 'QUO' : newMode === 'invoice' ? 'INV' : 'REC';
     setDocData(prev => ({
       ...prev,
+      isPaymentReceiptView: false,
+      paymentSummary: undefined,
       mode: newMode,
       documentNumber: `${prefix}-FUT-...`
     }));
@@ -343,6 +355,8 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     const resetData: DocumentData = {
       ...base,
       id: undefined,
+      isPaymentReceiptView: false,
+      paymentSummary: undefined,
       mode: docData.mode,
       documentNumber: nextNum,
       termsAndConditions: defaults?.termsAndConditions || base.termsAndConditions,
@@ -435,11 +449,16 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
           bankDetails: docData.bankDetails,
           fullDocData: {
             ...docData,
-            signatureDataUrl: settings?.signature || docData.signatureDataUrl,
-            logoUrl: settings?.logo || docData.logoUrl || '/logo.svg'
+            // Omit large base64 images from sales JSONB; settings provides them at render time
+            signatureDataUrl: undefined,
+            logoUrl: undefined
           }
         }
       };
+
+      if (docData.isPaymentReceiptView) {
+        throw new Error('This receipt is linked to an existing invoice payment. Export/Print PDF directly instead of overwriting the invoice.');
+      }
 
       if (docData.mode === 'quotation') {
         payload.status = 'Quotation';
@@ -478,6 +497,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
       queryClient.invalidateQueries({ queryKey: ['payments'] });
       if (docData.mode === 'receipt') {
         toast.success(`Receipt #${docData.documentNumber} saved & recorded in Payments & Receipts!`);
@@ -657,18 +677,20 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                 <span>Past Docs</span>
               </button>
 
-              <button
-                type="button"
-                disabled={saveMutation.isPending}
-                onClick={() => saveMutation.mutate()}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm text-white ${
-                  docData.id ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-900/30' : 'bg-slate-800 hover:bg-slate-900'
-                }`}
-                title={docData.id ? `Update record #${docData.id}` : 'Save to ERP Records'}
-              >
-                <Save size={14} />
-                <span>{saveMutation.isPending ? 'Saving...' : docData.id ? 'Update Record' : 'Save Record'}</span>
-              </button>
+              {!docData.isPaymentReceiptView && (
+                <button
+                  type="button"
+                  disabled={saveMutation.isPending}
+                  onClick={() => saveMutation.mutate()}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm text-white ${
+                    docData.id ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-900/30' : 'bg-slate-800 hover:bg-slate-900'
+                  }`}
+                  title={docData.id ? `Update record #${docData.id}` : 'Save to ERP Records'}
+                >
+                  <Save size={14} />
+                  <span>{saveMutation.isPending ? 'Saving...' : docData.id ? 'Update Record' : 'Save Record'}</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -718,8 +740,45 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         </div>
       </div>
 
+      {/* Payment Receipt View Banner (Protects parent Invoice from overwrite) */}
+      {docData.isPaymentReceiptView && (
+        <div className="bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold shrink-0">
+              <Receipt size={16} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-black uppercase tracking-wider text-indigo-800">
+                  Payment Receipt Ready
+                </span>
+                <span className="font-mono text-xs font-bold px-2 py-0.5 bg-indigo-200/70 rounded text-indigo-900">
+                  {docData.documentNumber}
+                </span>
+                {docData.paymentSummary?.invoiceNumber && (
+                  <span className="text-[11px] text-indigo-700 font-semibold">
+                    (Against {docData.paymentSummary.invoiceNumber} • {docData.paymentSummary.installmentLabel || 'Payment'})
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-indigo-700/90 font-medium">
+                Use Print or Export PDF to share this receipt. Your parent invoice remains untouched.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleResetTemplate}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs shrink-0"
+          >
+            <PlusCircle size={13} />
+            <span>New Blank Doc</span>
+          </button>
+        </div>
+      )}
+
       {/* Active Past Document Editing Banner */}
-      {docData.id && (
+      {docData.id && !docData.isPaymentReceiptView && (
         <div className="bg-amber-500/10 border border-amber-300 text-amber-900 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center font-bold shrink-0">
@@ -745,12 +804,17 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 const prefix = docData.mode === 'quotation' ? 'QUO' : docData.mode === 'invoice' ? 'INV' : 'REC';
-                const newDocNum = `${prefix}-FUT-${Math.floor(100 + Math.random() * 900)}`;
+                let newDocNum = `${prefix}-FUT-${Math.floor(100 + Math.random() * 900)}`;
+                try {
+                  newDocNum = await api.getNextDocumentNumber(docData.mode);
+                } catch {}
                 setDocData(prev => ({
                   ...prev,
                   id: undefined,
+                  isPaymentReceiptView: false,
+                  paymentSummary: undefined,
                   documentNumber: newDocNum
                 }));
                 toast.success(`Duplicated as new document #${newDocNum}`);

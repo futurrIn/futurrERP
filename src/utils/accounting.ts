@@ -17,7 +17,12 @@ export type TimeframeOption = '7d' | '1m' | '6m' | 'all';
 export function isUnconvertedQuotation(sale: any): boolean {
   if (!sale) return false;
   if (sale.status === 'Quotation') return true;
-  return sale.status === 'Pending' && sale.dynamic_fields?.mode === 'quotation';
+  if (sale.status !== 'Pending') return false;
+  return (
+    sale.dynamic_fields?.mode === 'quotation' ||
+    sale.category === 'Quotation / Proposal' ||
+    String(sale.project_name || '').startsWith('QUO-')
+  );
 }
 
 /**
