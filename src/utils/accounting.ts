@@ -57,7 +57,7 @@ export function getExpenseEffectiveDate(expense: any): Date {
 }
 
 export function getPaymentEffectiveDate(payment: any): Date {
-  const raw = payment?.created_at || payment?.date;
+  const raw = payment?.payment_date || payment?.created_at || payment?.date;
   return raw ? new Date(raw) : new Date();
 }
 

@@ -1,13 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/api';
-import { Search, ExternalLink, Calendar, CheckCircle2, Clock, Edit, Loader2 } from 'lucide-react';
+import { Search, ExternalLink, Calendar, CheckCircle2, Clock, Edit, FileText, Loader2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'react-hot-toast';
 import NewSale from './NewSale';
 import { isUnconvertedQuotation } from '../../utils/accounting';
+import { buildDocDataFromSale } from '../document-studio/utils/docBuilder';
+import { DocumentData } from '../document-studio/types';
 
-const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId: number) => void }) => {
+interface SalesHistoryProps {
+  onNavigateToPayments: (saleId: number) => void;
+  onEditInStudio?: (docData: DocumentData) => void;
+}
+
+const SalesHistory: React.FC<SalesHistoryProps> = ({ onNavigateToPayments, onEditInStudio }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [editingSale, setEditingSale] = useState<any>(null);
   const [loadingEditId, setLoadingEditId] = useState<number | null>(null);
@@ -22,6 +29,11 @@ const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId:
     queryFn: () => api.getPayments()
   });
 
+  const { data: settings } = useQuery({
+    queryKey: ['settings'],
+    queryFn: api.getSettings
+  });
+
   const paidBySale = useMemo(() => {
     const map = new Map<number, number>();
     payments.forEach((p: any) => {
@@ -31,25 +43,33 @@ const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId:
     return map;
   }, [payments]);
 
+  // Invoices & confirmed sales only (quotations live in Quotations History)
   const filtered = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    if (!q) return sales;
-    return sales.filter((s: any) =>
-      s.customers?.name?.toLowerCase().includes(q) ||
-      s.customers?.company?.toLowerCase().includes(q) ||
-      s.service_product?.toLowerCase().includes(q) ||
-      s.project_name?.toLowerCase().includes(q) ||
-      s.category?.toLowerCase().includes(q)
-    );
+    return sales.filter((s: any) => {
+      if (isUnconvertedQuotation(s)) return false;
+      if (!q) return true;
+      return (
+        s.customers?.name?.toLowerCase().includes(q) ||
+        s.customers?.company?.toLowerCase().includes(q) ||
+        s.service_product?.toLowerCase().includes(q) ||
+        s.project_name?.toLowerCase().includes(q) ||
+        s.category?.toLowerCase().includes(q)
+      );
+    });
   }, [sales, searchTerm]);
 
   const handleEditClick = async (sale: any) => {
     try {
       setLoadingEditId(sale.id);
       const fullSale = sale.dynamic_fields ? sale : await api.getSaleById(sale.id);
-      setEditingSale(fullSale);
+      if (fullSale?.dynamic_fields?.fullDocData && onEditInStudio) {
+        onEditInStudio(buildDocDataFromSale(fullSale, settings, 'invoice'));
+      } else {
+        setEditingSale(fullSale);
+      }
     } catch (err: any) {
-      toast.error('Failed to load sale details: ' + (err?.message || 'Unknown error'));
+      toast.error('Failed to load invoice details: ' + (err?.message || 'Unknown error'));
     } finally {
       setLoadingEditId(null);
     }
@@ -69,8 +89,10 @@ const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId:
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-slate-800">Sales History</h2>
-          <p className="text-slate-500 text-sm mt-1">View all invoices, quotations, collections, and balances.</p>
+          <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+            <FileText className="text-indigo-600" /> Invoices &amp; Sales History
+          </h2>
+          <p className="text-slate-500 text-sm mt-1">Confirmed tax invoices and sales with live payment balances.</p>
         </div>
       </div>
 
@@ -87,23 +109,23 @@ const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId:
             />
           </div>
           <div className="text-xs font-semibold text-slate-400">
-            {filtered.length} records
+            {filtered.length} invoices / sales
           </div>
         </div>
 
         {isLoading && sales.length === 0 ? (
           <div className="p-12 flex items-center justify-center gap-2 text-slate-400 text-sm font-semibold">
             <Loader2 className="animate-spin text-indigo-600" size={20} />
-            Loading sales history...
+            Loading invoices &amp; sales...
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead className="bg-slate-50 border-b border-slate-200">
                 <tr>
-                  <th className="text-left text-xs font-bold text-slate-500 uppercase p-4">Date &amp; Ref</th>
+                  <th className="text-left text-xs font-bold text-slate-500 uppercase p-4">Date &amp; Invoice #</th>
                   <th className="text-left text-xs font-bold text-slate-500 uppercase p-4">Customer</th>
-                  <th className="text-left text-xs font-bold text-slate-500 uppercase p-4">Sale Details</th>
+                  <th className="text-left text-xs font-bold text-slate-500 uppercase p-4">Details</th>
                   <th className="text-right text-xs font-bold text-slate-500 uppercase p-4">Amount &amp; Paid</th>
                   <th className="text-center text-xs font-bold text-slate-500 uppercase p-4">Status</th>
                   <th className="text-right text-xs font-bold text-slate-500 uppercase p-4">Actions</th>
@@ -114,7 +136,6 @@ const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId:
                   const paid = paidBySale.get(sale.id) || 0;
                   const finalAmt = Number(sale.final_amount) || 0;
                   const remaining = Math.max(0, finalAmt - paid);
-                  const isQuote = isUnconvertedQuotation(sale);
 
                   return (
                     <tr key={sale.id} className="hover:bg-slate-50 transition-colors">
@@ -139,7 +160,7 @@ const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId:
                         <div className="text-sm font-black text-slate-800">
                           ₹{finalAmt.toLocaleString('en-IN')}
                         </div>
-                        {!isQuote && paid > 0 && remaining > 0 && (
+                        {paid > 0 && remaining > 0 && (
                           <div className="text-[11px] font-semibold text-amber-600">
                             Paid ₹{paid.toLocaleString('en-IN')} • Due ₹{remaining.toLocaleString('en-IN')}
                           </div>
@@ -149,14 +170,13 @@ const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId:
                         <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold ${
                           sale.status === 'Paid' ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' :
                           sale.status === 'Partially Paid' ? 'bg-amber-50 text-amber-600 border border-amber-200' :
-                          isQuote ? 'bg-purple-50 text-purple-600 border border-purple-200' :
                           'bg-slate-100 text-slate-600 border border-slate-200'
                         }`}>
                           {sale.status === 'Paid' ? <CheckCircle2 size={12} /> : <Clock size={12} />}
-                          {isQuote ? 'Quotation' : sale.status}
+                          {sale.status}
                         </span>
                       </td>
-                      <td className="p-4 text-right space-x-2">
+                      <td className="p-4 text-right space-x-2 whitespace-nowrap">
                         <button
                           disabled={loadingEditId === sale.id}
                           onClick={() => handleEditClick(sale)}
@@ -176,7 +196,7 @@ const SalesHistory = ({ onNavigateToPayments }: { onNavigateToPayments: (saleId:
                 })}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-slate-500">No sales found.</td>
+                    <td colSpan={6} className="p-8 text-center text-slate-500">No invoices or sales found.</td>
                   </tr>
                 )}
               </tbody>

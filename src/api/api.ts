@@ -543,8 +543,8 @@ export const api = {
     return data;
   },
 
-  updateCustomer: async (id: number, customer: any) => {
-    const { id: _, ...data } = customer;
+  updateCustomer: async (id: number | string, customer: any) => {
+    const { id: _, created_at, ...data } = customer;
     const { data: updated, error } = await supabase
       .from('customers')
       .update(data)
@@ -560,7 +560,7 @@ export const api = {
   getSales: async () => {
     const { data, error } = await supabase
       .from('sales')
-      .select('id, customer_id, category, service_product, project_name, assigned_to, description, amount, discount, tax, final_amount, status, created_by, created_at, updated_at, customers(id, name, company, phone, email, gst, customer_type)')
+      .select('id, customer_id, category, service_product, project_name, assigned_to, description, amount, discount, tax, final_amount, status, created_by, created_at, updated_at, customers(id, name, company, phone, email, gst, customer_type, dynamic_fields)')
       .order('created_at', { ascending: false });
     if (error) throw error;
     return data || [];
@@ -667,17 +667,33 @@ export const api = {
 
   createPayment: async (payment: any) => {
     const { data: { user } } = await supabase.auth.getUser();
-    
-    // Create sequential receipt number if not provided
     const receiptNum = payment.receipt_number || await api.getNextDocumentNumber('receipt');
+    const payload = {
+      ...payment,
+      created_by: user?.id,
+      receipt_number: receiptNum,
+      payment_date: payment.payment_date || new Date().toISOString().split('T')[0],
+      receipt_metadata: payment.receipt_metadata || {}
+    };
 
     const { data, error } = await supabase
       .from('payments')
-      .insert([{ ...payment, created_by: user?.id, receipt_number: receiptNum }])
+      .insert([payload])
       .select()
       .single();
-    
-    if (error) throw error;
+
+    if (error) {
+      // Graceful fallback if migration columns haven't been pushed yet
+      const { payment_date, receipt_metadata, ...basePayload } = payload;
+      const { data: fbData, error: fbError } = await supabase
+        .from('payments')
+        .insert([basePayload])
+        .select()
+        .single();
+      if (fbError) throw fbError;
+      await recalculateSaleStatus(payment.sale_id);
+      return fbData;
+    }
 
     await recalculateSaleStatus(payment.sale_id);
 
@@ -735,19 +751,42 @@ export const api = {
   },
 
   updatePayment: async (id: number, payment: any) => {
-    const { id: _, ...data } = payment;
+    const { id: _, created_at, created_by, ...data } = payment;
     const { data: updatedPayment, error } = await supabase
       .from('payments')
       .update(data)
       .eq('id', id)
       .select()
       .single();
-    
-    if (error) throw error;
+
+    if (error) {
+      const { payment_date, receipt_metadata, ...baseData } = data;
+      const { data: fbUpdated, error: fbError } = await supabase
+        .from('payments')
+        .update(baseData)
+        .eq('id', id)
+        .select()
+        .single();
+      if (fbError) throw fbError;
+      await recalculateSaleStatus(fbUpdated.sale_id);
+      return fbUpdated;
+    }
 
     await recalculateSaleStatus(updatedPayment.sale_id);
 
     return updatedPayment;
+  },
+
+  deletePayment: async (id: number, saleId?: number) => {
+    const { error } = await supabase
+      .from('payments')
+      .delete()
+      .eq('id', id);
+    if (error) throw error;
+    if (saleId) {
+      await recalculateSaleStatus(saleId);
+    }
+    return { success: true };
   },
 
   // --- Liabilities ---

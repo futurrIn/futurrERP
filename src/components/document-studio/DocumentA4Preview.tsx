@@ -229,16 +229,18 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                         <span className="text-[10px] font-black uppercase tracking-widest block mb-1.5" style={{ color: '#64748b' }}>
                           BOOKING &amp; DISPATCH REFERENCE:
                         </span>
-                        <div className="text-xs space-y-1" style={{ color: '#475569', wordSpacing: '0.05em' }}>
+                        <div>
                           <div>
                             Event Date:&nbsp;<span className="font-bold" style={{ color: '#0f172a' }}>{data.dueDate || 'N/A'}</span>
                           </div>
                           <div>
-                            CRM Inq ID:&nbsp;<span className="font-bold" style={{ color: '#6d28d9' }}>{data.bookingRef || data.documentNumber}</span>
+                            Ref / Booking:&nbsp;<span className="font-bold" style={{ color: '#6d28d9' }}>{data.bookingRef || data.documentNumber}</span>
                           </div>
-                          <div>
-                            Venue:&nbsp;<span className="font-bold" style={{ color: '#0f172a' }}>{data.venue || 'On-site'}</span>
-                          </div>
+                          {data.venue ? (
+                            <div>
+                              Venue:&nbsp;<span className="font-bold" style={{ color: '#0f172a' }}>{data.venue}</span>
+                            </div>
+                          ) : null}
                         </div>
                       </div>
                     </div>

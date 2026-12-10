@@ -18,6 +18,7 @@ import AdvanceForm from './components/advances/AdvanceForm';
 import MyAdvances from './components/advances/MyAdvances';
 import NewSale from './components/sales/NewSale';
 import SalesHistory from './components/sales/SalesHistory';
+import QuotationHistory from './components/sales/QuotationHistory';
 import CustomerManager from './components/sales/CustomerManager';
 import CustomerProfile from './components/sales/CustomerProfile';
 import PaymentManager from './components/sales/PaymentManager';
@@ -130,11 +131,28 @@ const AppContent: React.FC = () => {
         return <ReceiptHistory onEdit={handleEditReceipt} />;
       case 'new-sale':
         return <NewSale onComplete={() => setActiveTab('sales-history')} />;
+      case 'quotations':
+        return (
+          <QuotationHistory
+            onOpenInStudio={(docData) => {
+              setDocStudioInitialData(docData);
+              setActiveTab('document-studio');
+            }}
+          />
+        );
       case 'sales-history':
-        return <SalesHistory onNavigateToPayments={(saleId) => {
-          setSelectedSaleId(saleId);
-          setActiveTab('payments');
-        }} />;
+        return (
+          <SalesHistory
+            onNavigateToPayments={(saleId) => {
+              setSelectedSaleId(saleId);
+              setActiveTab('payments');
+            }}
+            onEditInStudio={(docData) => {
+              setDocStudioInitialData(docData);
+              setActiveTab('document-studio');
+            }}
+          />
+        );
       case 'customers':
         return <CustomerManager onCustomerSelect={(id) => {
           setSelectedCustomerId(id);
@@ -144,15 +162,7 @@ const AppContent: React.FC = () => {
         if (!selectedCustomerId) return <CustomerManager />;
         return <CustomerProfile customerId={selectedCustomerId} onBack={() => setActiveTab('customers')} />;
       case 'payments':
-        return (
-          <PaymentManager 
-            defaultSaleId={selectedSaleId} 
-            onOpenDocReceipt={(docReceiptData) => {
-              setDocStudioInitialData(docReceiptData);
-              setActiveTab('document-studio');
-            }}
-          />
-        );
+        return <PaymentManager defaultSaleId={selectedSaleId} />;
       case 'liabilities':
         return <LiabilityManager />;
       case 'capital':

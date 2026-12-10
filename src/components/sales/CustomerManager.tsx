@@ -54,6 +54,9 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['customers'] });
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
+      queryClient.invalidateQueries({ queryKey: ['payments'] });
       toast.success(editingCustomerId ? 'Customer updated successfully!' : 'Customer created successfully!');
       setShowForm(false);
       setEditingCustomerId(null);
@@ -204,6 +207,11 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
                     </div>
                   </>
                 )}
+
+                <div className="space-y-2 md:col-span-2">
+                  <label className="text-sm font-bold text-slate-700">Billing Address</label>
+                  <textarea {...register('dynamic_fields.address')} className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20" rows={2} placeholder="Street, City, State, PIN"></textarea>
+                </div>
               </div>
             </div>
 
@@ -248,10 +256,6 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
                     <label className="text-sm font-bold text-slate-700">Company Logo URL (Optional)</label>
                     <input {...register('dynamic_fields.logoUrl')} className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl outline-none" placeholder="https://..." />
                   </div>
-                  <div className="space-y-2 md:col-span-2">
-                    <label className="text-sm font-bold text-slate-700">Address</label>
-                    <textarea {...register('dynamic_fields.address')} className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl outline-none" rows={2}></textarea>
-                  </div>
                 </div>
               </div>
             )}
@@ -273,10 +277,6 @@ const CustomerManager = ({ onCustomerSelect }: { onCustomerSelect?: (id: number)
                       <option value="Prospect">Prospect</option>
                       <option value="Inactive">Inactive</option>
                     </select>
-                  </div>
-                  <div className="space-y-2 md:col-span-2">
-                    <label className="text-sm font-bold text-slate-700">Institution Address</label>
-                    <textarea {...register('dynamic_fields.address')} className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl outline-none" rows={2}></textarea>
                   </div>
                 </div>
               </div>

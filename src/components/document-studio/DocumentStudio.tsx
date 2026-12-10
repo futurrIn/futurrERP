@@ -75,11 +75,11 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     customerId: null,
     customerName: 'Contact not recorded',
     customerCompany: 'Advanced Robotics Division',
-    customerAddress: 'Mumbai, Maharashtra',
+    customerAddress: '',
     customerEmail: '',
     customerPhone: '',
     customerGst: '',
-    venue: 'Mumbai, Maharashtra',
+    venue: '',
     bookingRef: `FUT-${Math.floor(100 + Math.random() * 900)}`,
     items: [
       {
@@ -121,14 +121,24 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     }
   });
 
-  // Persistent document state: Recover from localStorage draft or fallback
+  // Persistent document state: Recover from localStorage draft or fallback (sanitizing legacy receipt drafts)
   const [docData, setDocData] = useState<DocumentData>(() => {
     try {
       const savedDraft = localStorage.getItem('futurr_doc_studio_draft');
       if (savedDraft) {
         const parsed = JSON.parse(savedDraft);
         if (parsed && typeof parsed === 'object') {
-          return { ...getInitialDocData(), ...parsed };
+          const base = getInitialDocData();
+          const safeMode = parsed.mode === 'invoice' ? 'invoice' : 'quotation';
+          return {
+            ...base,
+            ...parsed,
+            mode: safeMode,
+            isPaymentReceiptView: false,
+            paymentSummary: undefined,
+            documentNumber:
+              parsed.mode === 'receipt' ? base.documentNumber : parsed.documentNumber || base.documentNumber
+          };
         }
       }
     } catch (e) {
@@ -147,7 +157,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         localStorage.setItem('futurr_doc_studio_draft', JSON.stringify(initialData));
       } catch (e) {}
       onClearInitialData?.();
-      toast.success(`Loaded ${initialData.mode === 'receipt' ? 'Receipt' : 'Document'} #${initialData.documentNumber}`);
+      toast.success(`Loaded ${initialData.mode === 'invoice' ? 'Tax Invoice' : 'Quotation'} #${initialData.documentNumber}`);
     }
   }, [initialData]);
 
@@ -242,9 +252,9 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     }
   }, [settings]);
 
-  // Handle Mode Change (Quotation / Invoice / Receipt)
-  const handleModeChange = async (newMode: DocumentMode) => {
-    const prefix = newMode === 'quotation' ? 'QUO' : newMode === 'invoice' ? 'INV' : 'REC';
+  // Handle Mode Change (Quotation / Tax Invoice)
+  const handleModeChange = async (newMode: 'quotation' | 'invoice') => {
+    const prefix = newMode === 'quotation' ? 'QUO' : 'INV';
     setDocData(prev => ({
       ...prev,
       isPaymentReceiptView: false,
@@ -283,8 +293,8 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         customerEmail: selectedCustomer.email || '',
         customerPhone: selectedCustomer.phone || '',
         customerGst: selectedCustomer.gst || '',
-        customerAddress: addr || prev.customerAddress || 'Mumbai, Maharashtra',
-        venue: addr || prev.venue || 'Mumbai, Maharashtra'
+        customerAddress: addr || prev.customerAddress || '',
+        venue: addr || prev.venue || ''
       }));
       toast.success(`Loaded details for customer ${selectedCustomer.name}`);
       return;
@@ -302,8 +312,8 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         customerEmail: selectedLead.email || '',
         customerPhone: selectedLead.phone || '',
         customerGst: selectedLead.gst || '',
-        customerAddress: addr || prev.customerAddress || 'Mumbai, Maharashtra',
-        venue: addr || prev.venue || 'Mumbai, Maharashtra',
+        customerAddress: addr || prev.customerAddress || '',
+        venue: addr || prev.venue || '',
         bookingRef: selectedLead.inquiry_id ? `FUT-${selectedLead.inquiry_id}` : prev.bookingRef
       }));
       toast.success(`Loaded details from CRM lead ${selectedLead.name}`);
@@ -344,10 +354,11 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   const handleResetTemplate = async () => {
     const base = getInitialDocData();
     const defaults = settings?.doc_defaults;
-    const prefix = docData.mode === 'quotation' ? 'QUO' : docData.mode === 'invoice' ? 'INV' : 'REC';
+    const activeMode: 'quotation' | 'invoice' = docData.mode === 'invoice' ? 'invoice' : 'quotation';
+    const prefix = activeMode === 'quotation' ? 'QUO' : 'INV';
     let nextNum = `${prefix}-FUT-${Math.floor(100 + Math.random() * 900)}`;
     try {
-      nextNum = await api.getNextDocumentNumber(docData.mode);
+      nextNum = await api.getNextDocumentNumber(activeMode);
     } catch {
       // Keep fallback number
     }
@@ -357,7 +368,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       id: undefined,
       isPaymentReceiptView: false,
       paymentSummary: undefined,
-      mode: docData.mode,
+      mode: activeMode,
       documentNumber: nextNum,
       termsAndConditions: defaults?.termsAndConditions || base.termsAndConditions,
       transportCharges: defaults?.transportCharges ?? base.transportCharges,
@@ -410,14 +421,10 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     mutationFn: async () => {
       const docTotals = calculateDocumentTotals(docData);
 
+      const safeMode: 'quotation' | 'invoice' = docData.mode === 'invoice' ? 'invoice' : 'quotation';
       const payload: any = {
         customer_id: docData.customerId || null,
-        category:
-          docData.mode === 'quotation'
-            ? 'Quotation / Proposal'
-            : docData.mode === 'receipt'
-              ? 'Receipt / Payment'
-              : 'Product Sales',
+        category: safeMode === 'quotation' ? 'Quotation / Proposal' : 'Product Sales',
         service_product: docData.items.map(i => i.name).join(', ') || 'Robotics Services',
         project_name: docData.documentNumber,
         amount: docTotals.subtotal,
@@ -426,7 +433,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         final_amount: docTotals.grandTotal,
         dynamic_fields: {
           documentNumber: docData.documentNumber,
-          mode: docData.mode,
+          mode: safeMode,
           issueDate: docData.issueDate,
           dueDate: docData.dueDate,
           customerName: docData.customerName,
@@ -449,6 +456,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
           bankDetails: docData.bankDetails,
           fullDocData: {
             ...docData,
+            mode: safeMode,
             // Omit large base64 images from sales JSONB; settings provides them at render time
             signatureDataUrl: undefined,
             logoUrl: undefined
@@ -456,14 +464,8 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         }
       };
 
-      if (docData.isPaymentReceiptView) {
-        throw new Error('This receipt is linked to an existing invoice payment. Export/Print PDF directly instead of overwriting the invoice.');
-      }
-
-      if (docData.mode === 'quotation') {
+      if (safeMode === 'quotation') {
         payload.status = 'Quotation';
-      } else if (docData.mode === 'receipt') {
-        payload.status = 'Paid';
       } else if (!docData.id) {
         payload.status = 'Pending';
       }
@@ -478,30 +480,13 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         }
       }
 
-      // If document is a receipt, automatically record/sync payment in Payments & Receipts
-      const targetSaleId = docData.id || savedRecord?.id;
-      if (docData.mode === 'receipt' && targetSaleId) {
-        try {
-          await api.syncReceiptPayment(targetSaleId, {
-            amount: docTotals.grandTotal,
-            receipt_number: docData.documentNumber,
-            payment_method: docData.bankDetails?.bankName ? 'Bank Transfer' : 'UPI',
-            transaction_id: docData.bookingRef || ''
-          });
-        } catch (pErr) {
-          console.warn('Auto-recording payment failed:', pErr);
-        }
-      }
-
       return savedRecord;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
       queryClient.invalidateQueries({ queryKey: ['payments'] });
-      if (docData.mode === 'receipt') {
-        toast.success(`Receipt #${docData.documentNumber} saved & recorded in Payments & Receipts!`);
-      } else if (docData.id) {
+      if (docData.id) {
         toast.success(`Document #${docData.documentNumber} updated successfully!`);
       } else {
         toast.success(`${docData.mode.toUpperCase()} #${docData.documentNumber} saved to ERP records!`);
@@ -561,7 +546,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                   DOC STUDIO
                 </span>
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">Robotics &amp; AI • Quotation, Tax Invoice &amp; Receipt Suite</p>
+              <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">Robotics &amp; AI • Quotation &amp; Tax Invoice Suite</p>
             </div>
           </div>
 
@@ -627,18 +612,6 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
               <FileText size={13} className="shrink-0" />
               <span>Tax Invoice</span>
             </button>
-            <button
-              type="button"
-              onClick={() => handleModeChange('receipt')}
-              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-black transition-all shrink-0 ${
-                docData.mode === 'receipt'
-                  ? 'bg-purple-600 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Receipt size={13} className="shrink-0" />
-              <span>Receipt</span>
-            </button>
           </div>
 
           {/* Desktop View Toggles & Actions */}
@@ -677,20 +650,18 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                 <span>Past Docs</span>
               </button>
 
-              {!docData.isPaymentReceiptView && (
-                <button
-                  type="button"
-                  disabled={saveMutation.isPending}
-                  onClick={() => saveMutation.mutate()}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm text-white ${
-                    docData.id ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-900/30' : 'bg-slate-800 hover:bg-slate-900'
-                  }`}
-                  title={docData.id ? `Update record #${docData.id}` : 'Save to ERP Records'}
-                >
-                  <Save size={14} />
-                  <span>{saveMutation.isPending ? 'Saving...' : docData.id ? 'Update Record' : 'Save Record'}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={saveMutation.isPending}
+                onClick={() => saveMutation.mutate()}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-sm text-white ${
+                  docData.id ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-900/30' : 'bg-slate-800 hover:bg-slate-900'
+                }`}
+                title={docData.id ? `Update record #${docData.id}` : 'Save to ERP Records'}
+              >
+                <Save size={14} />
+                <span>{saveMutation.isPending ? 'Saving...' : docData.id ? 'Update Record' : 'Save Record'}</span>
+              </button>
 
               <button
                 type="button"
@@ -740,45 +711,8 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         </div>
       </div>
 
-      {/* Payment Receipt View Banner (Protects parent Invoice from overwrite) */}
-      {docData.isPaymentReceiptView && (
-        <div className="bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold shrink-0">
-              <Receipt size={16} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-black uppercase tracking-wider text-indigo-800">
-                  Payment Receipt Ready
-                </span>
-                <span className="font-mono text-xs font-bold px-2 py-0.5 bg-indigo-200/70 rounded text-indigo-900">
-                  {docData.documentNumber}
-                </span>
-                {docData.paymentSummary?.invoiceNumber && (
-                  <span className="text-[11px] text-indigo-700 font-semibold">
-                    (Against {docData.paymentSummary.invoiceNumber} • {docData.paymentSummary.installmentLabel || 'Payment'})
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-indigo-700/90 font-medium">
-                Use Print or Export PDF to share this receipt. Your parent invoice remains untouched.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleResetTemplate}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs shrink-0"
-          >
-            <PlusCircle size={13} />
-            <span>New Blank Doc</span>
-          </button>
-        </div>
-      )}
-
       {/* Active Past Document Editing Banner */}
-      {docData.id && !docData.isPaymentReceiptView && (
+      {docData.id && (
         <div className="bg-amber-500/10 border border-amber-300 text-amber-900 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center font-bold shrink-0">
@@ -805,16 +739,18 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
             <button
               type="button"
               onClick={async () => {
-                const prefix = docData.mode === 'quotation' ? 'QUO' : docData.mode === 'invoice' ? 'INV' : 'REC';
+                const safeMode: 'quotation' | 'invoice' = docData.mode === 'invoice' ? 'invoice' : 'quotation';
+                const prefix = safeMode === 'quotation' ? 'QUO' : 'INV';
                 let newDocNum = `${prefix}-FUT-${Math.floor(100 + Math.random() * 900)}`;
                 try {
-                  newDocNum = await api.getNextDocumentNumber(docData.mode);
+                  newDocNum = await api.getNextDocumentNumber(safeMode);
                 } catch {}
                 setDocData(prev => ({
                   ...prev,
                   id: undefined,
                   isPaymentReceiptView: false,
                   paymentSummary: undefined,
+                  mode: safeMode,
                   documentNumber: newDocNum
                 }));
                 toast.success(`Duplicated as new document #${newDocNum}`);

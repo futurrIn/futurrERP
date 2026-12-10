@@ -43,7 +43,7 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
 
   // Helper to safely parse dates
   const parseItemDate = (item: any): Date => {
-    const raw = item?.date || item?.createdAt || item?.created_at;
+    const raw = item?.payment_date || item?.date || item?.createdAt || item?.created_at;
     if (!raw) return new Date();
     try {
       return typeof raw === 'string' ? parseISO(raw) : new Date(raw);

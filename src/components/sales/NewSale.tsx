@@ -68,6 +68,7 @@ const NewSale = ({ onComplete, editData, onCancel }: { onComplete: () => void, e
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
+      queryClient.invalidateQueries({ queryKey: ['payments'] });
       toast.success(editData ? 'Sale updated successfully!' : 'Sale created successfully!');
       onComplete();
     },

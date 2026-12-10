@@ -16,9 +16,10 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { api } from '../../api/api';
-import { DocumentData, DocumentMode } from './types';
+import { DocumentData } from './types';
 import { toast } from 'react-hot-toast';
 import { formatINR } from './utils/calculations';
+import { buildDocDataFromSale } from './utils/docBuilder';
 
 interface PastDocumentsModalProps {
   isOpen: boolean;
@@ -35,6 +36,11 @@ export const PastDocumentsModal: React.FC<PastDocumentsModalProps> = ({
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<string>('all');
+
+  const { data: settings } = useQuery({
+    queryKey: ['settings'],
+    queryFn: api.getSettings
+  });
 
   const { data: sales = [], isLoading } = useQuery({
     queryKey: ['sales-documents'],
@@ -56,9 +62,11 @@ export const PastDocumentsModal: React.FC<PastDocumentsModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Filter sales that correspond to documents (either have dynamic_fields or are Quotation/Product Sales)
+  // Filter sales that correspond to Quotations and Invoices (Receipts live in Payments & Receipts)
   const documents = sales.filter((s: any) => {
     const df = s.dynamic_fields || {};
+    const docMode = df.mode || (s.category?.toLowerCase().includes('quotation') ? 'quotation' : 'invoice');
+    if (docMode === 'receipt') return false;
     const hasDocNum = Boolean(df.documentNumber || s.project_name);
     return hasDocNum;
   });
@@ -102,56 +110,7 @@ export const PastDocumentsModal: React.FC<PastDocumentsModalProps> = ({
   };
 
   const handleSelectToEdit = (sale: any) => {
-    const df = sale.dynamic_fields || {};
-    
-    // Construct full DocumentData from saved record
-    const loadedData: DocumentData = df.fullDocData || {
-      id: sale.id,
-      mode: df.mode || (sale.category?.toLowerCase().includes('quotation') ? 'quotation' : 'invoice'),
-      documentNumber: df.documentNumber || sale.project_name || `DOC-${sale.id}`,
-      issueDate: df.issueDate || sale.created_at?.split('T')[0] || new Date().toISOString().split('T')[0],
-      dueDate: df.dueDate || sale.created_at?.split('T')[0] || new Date().toISOString().split('T')[0],
-      customerId: sale.customer_id,
-      customerName: sale.customers?.name || df.customerName || 'Contact not recorded',
-      customerCompany: sale.customers?.company || df.customerCompany || '',
-      customerAddress: sale.customers?.dynamic_fields?.address || df.venue || 'Mumbai, Maharashtra',
-      customerEmail: sale.customers?.email || df.customerEmail || '',
-      customerPhone: sale.customers?.phone || df.customerPhone || '',
-      customerGst: sale.customers?.gst || df.customerGst || '',
-      venue: df.venue || 'Mumbai, Maharashtra',
-      bookingRef: df.bookingRef || `FUT-${sale.id}`,
-      items: df.items && df.items.length > 0 ? df.items : [
-        {
-          id: 'item_1',
-          name: sale.service_product || 'Robotics Services',
-          category: 'Service',
-          quantity: 1,
-          rate: sale.amount || 0,
-          amount: sale.amount || 0
-        }
-      ],
-      transportCharges: df.transportCharges || 0,
-      discount: sale.discount || df.discount || 0,
-      gstType: df.gstType || (sale.tax > 0 ? 'cgst_sgst' : 'exempt'),
-      gstRate: df.gstRate || 18,
-      logoUrl: df.logoUrl || '/logo.svg',
-      companyName: df.companyName || 'Futurr Innovations and Research',
-      companyTagline: df.companyTagline || 'Advanced Humanoid & Quadruped Robotics, High-Tech Stage Deployments & Automation',
-      companyAddress: df.companyAddress || 'first floor Ak building, oppsosite KSRTC, Mannarcad Road, Perinthalmanna, Malappuram, Kerala-679322',
-      brandPreset: df.brandPreset || 'Neo-Core',
-      badgeBg: df.badgeBg || 'dark',
-      signatoryName: df.signatoryName || 'Albin - Operations Lead',
-      signatoryDesignation: df.signatoryDesignation || 'Authorized Signatory, Futurr Innovations and Research',
-      termsAndConditions: df.termsAndConditions || 'Bank transfer / NEFT / UPI settlement prior to dispatch. All bookings subject to operator safety clearance and technical verification.',
-      bankDetails: df.bankDetails || {
-        bankName: 'HDFC Bank Ltd',
-        accountNumber: '50200088921044',
-        ifsc: 'HDFC0001234',
-        accountHolder: 'Futurr Innovations and Research',
-        upiId: 'futurr@upi'
-      }
-    };
-
+    const loadedData = buildDocDataFromSale(sale, settings);
     onLoadDocument(loadedData, sale.id);
     onClose();
     toast.success(`Loaded document ${loadedData.documentNumber} for editing!`);
@@ -174,7 +133,7 @@ export const PastDocumentsModal: React.FC<PastDocumentsModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Browse, open, edit, or re-export past quotations, tax invoices &amp; receipts
+                Browse, open, edit, or re-export past quotations &amp; tax invoices (Receipts are managed in Payments &amp; Receipts)
               </p>
             </div>
           </div>
@@ -207,8 +166,7 @@ export const PastDocumentsModal: React.FC<PastDocumentsModalProps> = ({
             {[
               { id: 'all', label: 'All' },
               { id: 'quotation', label: 'Quotations' },
-              { id: 'invoice', label: 'Invoices' },
-              { id: 'receipt', label: 'Receipts' }
+              { id: 'invoice', label: 'Invoices' }
             ].map(tab => (
               <button
                 key={tab.id}
