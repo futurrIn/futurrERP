@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/api';
-import { Search, ExternalLink, Calendar, CheckCircle2, Clock, Edit, FileText, Loader2 } from 'lucide-react';
+import { Search, ExternalLink, Calendar, CheckCircle2, Clock, Edit, FileText, FileSpreadsheet, PlusCircle, Loader2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'react-hot-toast';
 import NewSale from './NewSale';
@@ -12,9 +12,10 @@ import { DocumentData } from '../document-studio/types';
 interface SalesHistoryProps {
   onNavigateToPayments: (saleId: number) => void;
   onEditInStudio?: (docData: DocumentData) => void;
+  onNewSale?: () => void;
 }
 
-const SalesHistory: React.FC<SalesHistoryProps> = ({ onNavigateToPayments, onEditInStudio }) => {
+const SalesHistory: React.FC<SalesHistoryProps> = ({ onNavigateToPayments, onEditInStudio, onNewSale }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [editingSale, setEditingSale] = useState<any>(null);
   const [loadingEditId, setLoadingEditId] = useState<number | null>(null);
@@ -59,17 +60,26 @@ const SalesHistory: React.FC<SalesHistoryProps> = ({ onNavigateToPayments, onEdi
     });
   }, [sales, searchTerm]);
 
-  const handleEditClick = async (sale: any) => {
+  const handleEditSale = async (sale: any) => {
     try {
       setLoadingEditId(sale.id);
       const fullSale = sale.dynamic_fields ? sale : await api.getSaleById(sale.id);
-      if (fullSale?.dynamic_fields?.fullDocData && onEditInStudio) {
-        onEditInStudio(buildDocDataFromSale(fullSale, settings, 'invoice'));
-      } else {
-        setEditingSale(fullSale);
-      }
+      setEditingSale(fullSale);
     } catch (err: any) {
-      toast.error('Failed to load invoice details: ' + (err?.message || 'Unknown error'));
+      toast.error('Failed to load sale details: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setLoadingEditId(null);
+    }
+  };
+
+  const handleOpenStudio = async (sale: any) => {
+    if (!onEditInStudio) return;
+    try {
+      setLoadingEditId(sale.id);
+      const fullSale = sale.dynamic_fields ? sale : await api.getSaleById(sale.id);
+      onEditInStudio(buildDocDataFromSale(fullSale, settings, 'invoice'));
+    } catch (err: any) {
+      toast.error('Failed to open in studio: ' + (err?.message || 'Unknown error'));
     } finally {
       setLoadingEditId(null);
     }
@@ -94,6 +104,14 @@ const SalesHistory: React.FC<SalesHistoryProps> = ({ onNavigateToPayments, onEdi
           </h2>
           <p className="text-slate-500 text-sm mt-1">Confirmed tax invoices and sales with live payment balances.</p>
         </div>
+        {onNewSale && (
+          <button
+            onClick={onNewSale}
+            className="bg-indigo-600 text-white px-5 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-indigo-700 transition-colors shadow-lg shadow-indigo-200 self-start sm:self-auto"
+          >
+            <PlusCircle size={18} /> New Sale
+          </button>
+        )}
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -176,19 +194,29 @@ const SalesHistory: React.FC<SalesHistoryProps> = ({ onNavigateToPayments, onEdi
                           {sale.status}
                         </span>
                       </td>
-                      <td className="p-4 text-right space-x-2 whitespace-nowrap">
+                      <td className="p-4 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           disabled={loadingEditId === sale.id}
-                          onClick={() => handleEditClick(sale)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 bg-amber-50 text-amber-600 hover:bg-amber-100 rounded-lg text-sm font-bold transition-colors disabled:opacity-50"
+                          onClick={() => handleEditSale(sale)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-50 text-amber-700 hover:bg-amber-100 rounded-lg text-xs font-bold transition-colors disabled:opacity-50"
                         >
-                          {loadingEditId === sale.id ? <Loader2 size={14} className="animate-spin" /> : <Edit size={14} />} Edit
+                          {loadingEditId === sale.id ? <Loader2 size={13} className="animate-spin" /> : <Edit size={13} />} Edit
                         </button>
+                        {onEditInStudio && (
+                          <button
+                            disabled={loadingEditId === sale.id}
+                            onClick={() => handleOpenStudio(sale)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-purple-50 text-purple-700 hover:bg-purple-100 rounded-lg text-xs font-bold transition-colors disabled:opacity-50"
+                            title="Open Tax Invoice in Document Studio"
+                          >
+                            <FileSpreadsheet size={13} /> PDF
+                          </button>
+                        )}
                         <button
                           onClick={() => onNavigateToPayments(sale.id)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg text-sm font-bold transition-colors"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-lg text-xs font-bold transition-colors"
                         >
-                          Payments <ExternalLink size={14} />
+                          Payments <ExternalLink size={13} />
                         </button>
                       </td>
                     </tr>

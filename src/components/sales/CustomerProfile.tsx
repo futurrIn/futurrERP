@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/api';
 import { ArrowLeft, User, Phone, Mail, Building2, GraduationCap, Building, Briefcase, FileText, CheckCircle2, IndianRupee, Clock, Calendar } from 'lucide-react';
 import { format } from 'date-fns';
-import { isUnconvertedQuotation } from '../../utils/accounting';
+import { getPaymentEffectiveDate, isUnconvertedQuotation } from '../../utils/accounting';
 
 const CustomerProfile = ({ customerId, onBack }: { customerId: number, onBack: () => void }) => {
   const [activeTab, setActiveTab] = useState('overview');
@@ -213,9 +213,10 @@ const CustomerProfile = ({ customerId, onBack }: { customerId: number, onBack: (
                         <td className="p-4 text-center">
                           <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold ${
                             sale.status === 'Paid' ? 'bg-emerald-50 text-emerald-600' :
-                            sale.status === 'Partially Paid' ? 'bg-amber-50 text-amber-600' : 'bg-slate-100 text-slate-600'
+                            sale.status === 'Partially Paid' ? 'bg-amber-50 text-amber-600' :
+                            isUnconvertedQuotation(sale) ? 'bg-purple-50 text-purple-600' : 'bg-slate-100 text-slate-600'
                           }`}>
-                            {sale.status}
+                            {isUnconvertedQuotation(sale) ? 'Quotation' : sale.status}
                           </span>
                         </td>
                       </tr>
@@ -250,7 +251,7 @@ const CustomerProfile = ({ customerId, onBack }: { customerId: number, onBack: (
                       const relatedSale = sales.find((s:any) => s.id === p.sale_id);
                       return (
                         <tr key={p.id} className="hover:bg-slate-50">
-                          <td className="p-4 text-sm text-slate-600">{format(new Date(p.created_at), 'dd MMM yyyy')}</td>
+                          <td className="p-4 text-sm text-slate-600">{format(getPaymentEffectiveDate(p), 'dd MMM yyyy')}</td>
                           <td className="p-4 font-bold text-indigo-600">{p.receipt_number || '-'}</td>
                           <td className="p-4 text-sm font-medium text-slate-700">{relatedSale?.service_product || 'Unknown Sale'}</td>
                           <td className="p-4">

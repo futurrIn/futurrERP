@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { 
   FileText, 
   Trash2, 
   Plus, 
   Percent,
   Save,
-  Landmark
+  Landmark,
+  ClipboardPaste
 } from 'lucide-react';
 import { DocumentData, LineItem, BankAccount } from './types';
+import BulkPasteItemsModal from './BulkPasteItemsModal';
 
 interface DocumentControlsProps {
   data: DocumentData;
@@ -26,6 +28,16 @@ export const DocumentControls: React.FC<DocumentControlsProps> = ({
   onSaveDefaultTemplate,
   onResetTemplate
 }) => {
+  const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
+
+  const handleApplyPastedItems = (items: LineItem[], mode: 'replace' | 'append') => {
+    if (mode === 'replace') {
+      onItemChange(items);
+    } else {
+      onItemChange([...data.items, ...items]);
+    }
+  };
+
   // Line Items handling
   const handleAddItem = (preset?: Omit<LineItem, 'id'>) => {
     const newItem: LineItem = {
@@ -178,15 +190,24 @@ export const DocumentControls: React.FC<DocumentControlsProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div>
             <h3 className="font-bold text-slate-800 text-sm">Line Items Breakdown</h3>
-            <p className="text-[11px] text-slate-400">Add robots, equipment, software, crew, and custom items</p>
+            <p className="text-[11px] text-slate-400">Add robots, equipment, software, crew, or paste a bulk list</p>
           </div>
-          <button
-            type="button"
-            onClick={() => handleAddItem()}
-            className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold transition-colors shadow-sm"
-          >
-            <Plus size={13} /> Add Item Field
-          </button>
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setIsPasteModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg text-xs font-bold transition-colors"
+            >
+              <ClipboardPaste size={13} /> Paste Items
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAddItem()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold transition-colors shadow-sm"
+            >
+              <Plus size={13} /> Add Item Field
+            </button>
+          </div>
         </div>
 
         {/* Items List */}
@@ -267,6 +288,12 @@ export const DocumentControls: React.FC<DocumentControlsProps> = ({
             </div>
           )}
         </div>
+        <BulkPasteItemsModal
+          isOpen={isPasteModalOpen}
+          onClose={() => setIsPasteModalOpen(false)}
+          onApply={handleApplyPastedItems}
+          defaultCategory="Service"
+        />
       </div>
 
       {/* 5. Additional Charges, Taxes & Terms Card */}

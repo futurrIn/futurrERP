@@ -151,6 +151,7 @@ const AppContent: React.FC = () => {
               setDocStudioInitialData(docData);
               setActiveTab('document-studio');
             }}
+            onNewSale={() => setActiveTab('new-sale')}
           />
         );
       case 'customers':

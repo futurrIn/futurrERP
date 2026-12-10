@@ -12,7 +12,8 @@ import {
   Loader2,
   Download,
   Printer,
-  Search
+  Search,
+  RefreshCw
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
@@ -123,6 +124,43 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
     ? Math.max(0, (Number(selectedFormSale.final_amount) || 0) - selectedFormPaid)
     : 0;
 
+  // Shared helper to populate Receipt & Client fields from the selected Sale + Customer
+  const syncFieldsFromSaleId = async (saleIdNum: number) => {
+    const fullSale = await api.getSaleById(saleIdNum);
+    if (!fullSale) return;
+    const df = fullSale.dynamic_fields || {};
+    const fullDoc = df.fullDocData || {};
+    const defaultBank = bankAccounts.find((b: any) => b.isDefault) || bankAccounts[0];
+    const itemsText =
+      fullSale.service_product ||
+      (Array.isArray(df.items) ? df.items.map((i: any) => i.name).filter(Boolean).join(', ') : '');
+
+    setValue('customerName', fullSale.customers?.name || fullDoc.customerName || df.customerName || '');
+    setValue('customerCompany', fullSale.customers?.company || fullDoc.customerCompany || df.customerCompany || '');
+    setValue(
+      'customerAddress',
+      fullSale.customers?.dynamic_fields?.address ||
+        df.customerAddress ||
+        fullDoc.customerAddress ||
+        df.venue ||
+        ''
+    );
+    setValue('customerGst', fullSale.customers?.gst || df.customerGst || fullDoc.customerGst || '');
+    setValue(
+      'eventDate',
+      df.dueDate || fullDoc.dueDate || df.deliveryDate || fullSale.created_at?.split('T')[0] || todayStr
+    );
+    setValue(
+      'venue',
+      df.venue ||
+        fullDoc.venue ||
+        fullSale.customers?.dynamic_fields?.address ||
+        ''
+    );
+    setValue('notes', itemsText);
+    if (defaultBank?.id && !watch('bankAccountId')) setValue('bankAccountId', defaultBank.id);
+  };
+
   // Auto-populate receipt & client fields when choosing a Sale in Record New Payment mode
   useEffect(() => {
     if (!showForm || editingPaymentId || !watchedSaleId) return;
@@ -130,38 +168,8 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
 
     const populateFromSale = async () => {
       try {
-        const fullSale = await api.getSaleById(Number(watchedSaleId));
-        if (cancelled || !fullSale) return;
-        const df = fullSale.dynamic_fields || {};
-        const fullDoc = df.fullDocData || {};
-        const defaultBank = bankAccounts.find((b: any) => b.isDefault) || bankAccounts[0];
-
-        setValue('customerName', fullSale.customers?.name || fullDoc.customerName || df.customerName || '');
-        setValue('customerCompany', fullSale.customers?.company || fullDoc.customerCompany || df.customerCompany || '');
-        setValue(
-          'customerAddress',
-          fullSale.customers?.dynamic_fields?.address ||
-            fullDoc.customerAddress ||
-            df.customerAddress ||
-            df.venue ||
-            ''
-        );
-        setValue('customerGst', fullSale.customers?.gst || fullDoc.customerGst || df.customerGst || '');
-        setValue(
-          'eventDate',
-          fullDoc.dueDate || df.dueDate || df.deliveryDate || fullSale.created_at?.split('T')[0] || todayStr
-        );
-        setValue(
-          'venue',
-          fullDoc.venue ||
-            df.venue ||
-            fullSale.customers?.dynamic_fields?.address ||
-            ''
-        );
-        setValue('notes', fullSale.service_product || '');
-        if (defaultBank?.id) setValue('bankAccountId', defaultBank.id);
-
-        if (!watch('receipt_number')) {
+        await syncFieldsFromSaleId(Number(watchedSaleId));
+        if (!cancelled && !watch('receipt_number')) {
           const nextRec = await api.getNextDocumentNumber('receipt');
           if (!cancelled) setValue('receipt_number', nextRec);
         }
@@ -565,9 +573,23 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
 
             {/* Receipt & Client Details */}
             <div className="p-5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-4">
-              <div>
-                <h4 className="text-sm font-black text-slate-800">Receipt &amp; Client Details</h4>
-                <p className="text-xs text-slate-500">Auto-filled from the selected customer/invoice; edit any field to reflect accurately on the PDF receipt.</p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-black text-slate-800">Receipt &amp; Client Details</h4>
+                  <p className="text-xs text-slate-500">Auto-filled from the selected customer/invoice; edit any field to reflect accurately on the PDF receipt.</p>
+                </div>
+                {watchedSaleId && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await syncFieldsFromSaleId(Number(watchedSaleId));
+                      toast.success('Synced client & event fields from Sale / Invoice');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition-colors self-start sm:self-auto"
+                  >
+                    <RefreshCw size={13} /> Sync from Sale / Invoice
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

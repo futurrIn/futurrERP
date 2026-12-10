@@ -52,6 +52,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab }) =>
       
       { id: 'document-studio', label: 'Document Studio', icon: FileSpreadsheet, group: 'Accounts' },
       { id: 'quotations', label: 'Quotations', icon: FileText, group: 'Accounts' },
+      { id: 'new-sale', label: 'New Sale', icon: PlusCircle, group: 'Accounts' },
       { id: 'sales-history', label: 'Invoices & Sales', icon: History, group: 'Accounts' },
       { id: 'payments', label: 'Payments & Receipts', icon: Receipt, group: 'Accounts' },
       { id: 'customers', label: 'Customers', icon: Users, group: 'Accounts' },
