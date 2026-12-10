@@ -504,20 +504,20 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                           className="pt-2 flex justify-between items-baseline"
                           style={{ borderTop: '2px solid #0f172a' }}
                         >
-                          <span className="text-sm font-black" style={{ color: '#0f172a', wordSpacing: '0.04em' }}>Grand Total:</span>
+                          <span className="text-sm font-black" style={{ color: '#0f172a', wordSpacing: '0.04em' }}>
+                            {data.mode === 'receipt' && data.paymentSummary ? 'Order / Invoice Total:' : 'Grand Total:'}
+                          </span>
                           <span
-                            className="text-xl font-black font-mono"
+                            className={data.mode === 'receipt' && data.paymentSummary ? 'text-base font-black font-mono' : 'text-xl font-black font-mono'}
                             style={{ color: '#1e0b36' }}
                           >
-                            ₹{formatINR(totals.grandTotal)}
+                            ₹{formatINR(data.mode === 'receipt' && data.paymentSummary && totals.grandTotal === 0 ? data.paymentSummary.invoiceTotal : totals.grandTotal)}
                           </span>
                         </div>
 
                         <div className="text-[9.5px] text-center italic mt-0.5" style={{ color: '#94a3b8', wordSpacing: '0.04em' }}>
                           {data.gstType === 'exempt'
-                            ? data.paymentSummary
-                              ? '* Official Payment Receipt (Taxes reflected on Parent Invoice)'
-                              : '* GST Not Applicable (Exempt / Nil)'
+                            ? '* GST Not Applicable (Exempt / Nil)'
                             : `* Inclusive of ${data.gstRate || 18}% Applicable GST`}
                         </div>
 
@@ -534,10 +534,10 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                                 Ref: {data.paymentSummary.invoiceNumber}
                               </span>
                             </div>
-                            <div className="flex justify-between items-center">
-                              <span style={{ color: '#64748b' }}>Invoice Total:</span>
-                              <span className="font-mono font-bold" style={{ color: '#0f172a' }}>
-                                ₹{formatINR(data.paymentSummary.invoiceTotal)}
+                            <div className="flex justify-between items-baseline py-1">
+                              <span className="font-black text-xs" style={{ color: '#065f46' }}>Amount Paid (This Receipt):</span>
+                              <span className="font-mono font-black text-base" style={{ color: '#059669' }}>
+                                ₹{formatINR(data.paymentSummary.paidThisReceipt)}
                               </span>
                             </div>
                             <div className="flex justify-between items-center">

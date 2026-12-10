@@ -13,19 +13,67 @@ import {
   Download,
   Printer,
   Search,
-  RefreshCw
+  RefreshCw,
+  Plus,
+  ClipboardPaste
 } from 'lucide-react';
-import { useForm } from 'react-hook-form';
+import { useFieldArray, useForm } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
 import { getPaymentEffectiveDate, isUnconvertedQuotation } from '../../utils/accounting';
 import DocumentA4Preview from '../document-studio/DocumentA4Preview';
-import { DocumentData } from '../document-studio/types';
+import { DocumentData, LineItem } from '../document-studio/types';
 import { exportA4PDF, triggerA4Print } from '../document-studio/utils/pdfExport';
+import BulkPasteItemsModal from '../document-studio/BulkPasteItemsModal';
+import { calculateDocumentTotals } from '../document-studio/utils/calculations';
 
 const PAYMENT_METHODS = ['UPI', 'Cash', 'Bank Transfer', 'Razorpay', 'Card', 'Cheque', 'Other'];
 
 interface PaymentManagerProps {
   defaultSaleId?: number | null;
+}
+
+function extractSalePricing(fullSale: any) {
+  const df = fullSale?.dynamic_fields || {};
+  const fullDoc = df.fullDocData || {};
+  const rawItems =
+    Array.isArray(df.items) && df.items.length > 0
+      ? df.items
+      : Array.isArray(fullDoc.items) && fullDoc.items.length > 0
+        ? fullDoc.items
+        : [
+            {
+              id: `item_1`,
+              name: fullSale?.service_product || 'Services',
+              category: fullSale?.category || 'Service',
+              quantity: 1,
+              rate: Number(fullSale?.amount) || 0,
+              amount: Number(fullSale?.amount) || 0
+            }
+          ];
+
+  const items: LineItem[] = rawItems.map((it: any, idx: number) => {
+    const qty = Number(it.quantity) || 1;
+    const rate = Number(it.rate) || 0;
+    return {
+      id: it.id || `item_${idx + 1}`,
+      name: it.name || '',
+      category: it.category || 'Service',
+      quantity: qty,
+      rate,
+      amount: qty * rate
+    };
+  });
+
+  return {
+    items,
+    transportCharges: Number(df.transportCharges ?? fullDoc.transportCharges) || 0,
+    discount: Number(fullSale?.discount ?? df.discount ?? fullDoc.discount) || 0,
+    gstType: (df.gstType || fullDoc.gstType || (Number(fullSale?.tax) > 0 ? 'cgst_sgst' : 'exempt')) as
+      | 'exempt'
+      | 'cgst_sgst'
+      | 'igst',
+    gstRate: Number(df.gstRate ?? fullDoc.gstRate) || 18
+  };
 }
 
 const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
@@ -36,10 +84,11 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
   const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
   const [previewReceiptDoc, setPreviewReceiptDoc] = useState<{ payment: any; docData: DocumentData } | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
 
   const todayStr = new Date().toISOString().split('T')[0];
 
-  const { register, handleSubmit, reset, watch, setValue } = useForm({
+  const { register, handleSubmit, reset, watch, setValue, control } = useForm<any>({
     defaultValues: {
       sale_id: defaultSaleId ? String(defaultSaleId) : '',
       receipt_number: '',
@@ -54,11 +103,65 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
       customerGst: '',
       eventDate: '',
       venue: '',
-      notes: ''
+      notes: '',
+      items: [],
+      transportCharges: 0,
+      discount: 0,
+      gstType: 'exempt',
+      gstRate: 18
     }
   });
 
+  const { fields: itemFields, append: appendItem, remove: removeItem, replace: replaceItems } = useFieldArray({
+    control,
+    name: 'items'
+  });
+
   const watchedSaleId = watch('sale_id');
+  const watchedItems = watch('items') || [];
+  const watchedTransport = Number(watch('transportCharges') || 0);
+  const watchedDiscount = Number(watch('discount') || 0);
+  const watchedGstType = watch('gstType') || 'exempt';
+  const watchedGstRate = Number(watch('gstRate') || 18);
+
+  const itemizedTotals = useMemo(() => {
+    const normalized = (watchedItems || []).map((it: any) => ({
+      id: it.id || '',
+      name: it.name || '',
+      category: it.category || 'Service',
+      quantity: Number(it.quantity) || 0,
+      rate: Number(it.rate) || 0,
+      amount: (Number(it.quantity) || 0) * (Number(it.rate) || 0)
+    }));
+    return calculateDocumentTotals({
+      mode: 'receipt',
+      documentNumber: '',
+      issueDate: todayStr,
+      dueDate: todayStr,
+      customerName: '',
+      customerCompany: '',
+      customerAddress: '',
+      customerEmail: '',
+      customerPhone: '',
+      customerGst: '',
+      venue: '',
+      bookingRef: '',
+      items: normalized,
+      transportCharges: watchedTransport,
+      discount: watchedDiscount,
+      gstType: watchedGstType,
+      gstRate: watchedGstRate,
+      logoUrl: '',
+      companyName: '',
+      companyTagline: '',
+      brandPreset: 'Neo-Core',
+      badgeBg: 'dark',
+      signatoryName: '',
+      signatoryDesignation: '',
+      termsAndConditions: '',
+      bankDetails: { bankName: '', accountNumber: '', ifsc: '', accountHolder: '', upiId: '' }
+    });
+  }, [watchedItems, watchedTransport, watchedDiscount, watchedGstType, watchedGstRate, todayStr]);
 
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.getSettings });
   const { data: sales = [], isLoading: salesLoading } = useQuery({ queryKey: ['sales'], queryFn: api.getSales });
@@ -124,16 +227,17 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
     ? Math.max(0, (Number(selectedFormSale.final_amount) || 0) - selectedFormPaid)
     : 0;
 
-  // Shared helper to populate Receipt & Client fields from the selected Sale + Customer
+  // Populate Receipt, Client & Itemized Breakdown fields from the selected Sale + Customer
   const syncFieldsFromSaleId = async (saleIdNum: number) => {
     const fullSale = await api.getSaleById(saleIdNum);
     if (!fullSale) return;
     const df = fullSale.dynamic_fields || {};
     const fullDoc = df.fullDocData || {};
     const defaultBank = bankAccounts.find((b: any) => b.isDefault) || bankAccounts[0];
+    const pricing = extractSalePricing(fullSale);
     const itemsText =
       fullSale.service_product ||
-      (Array.isArray(df.items) ? df.items.map((i: any) => i.name).filter(Boolean).join(', ') : '');
+      pricing.items.map((i) => i.name).filter(Boolean).join(', ');
 
     setValue('customerName', fullSale.customers?.name || fullDoc.customerName || df.customerName || '');
     setValue('customerCompany', fullSale.customers?.company || fullDoc.customerCompany || df.customerCompany || '');
@@ -158,6 +262,12 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
         ''
     );
     setValue('notes', itemsText);
+    replaceItems(pricing.items);
+    setValue('transportCharges', pricing.transportCharges);
+    setValue('discount', pricing.discount);
+    setValue('gstType', pricing.gstType);
+    setValue('gstRate', pricing.gstRate);
+
     if (defaultBank?.id && !watch('bankAccountId')) setValue('bankAccountId', defaultBank.id);
   };
 
@@ -205,6 +315,21 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
 
   const mutation = useMutation({
     mutationFn: (formData: any) => {
+      const normalizedItems: LineItem[] = (formData.items || [])
+        .filter((it: any) => it.name?.trim() || Number(it.rate) > 0)
+        .map((it: any, idx: number) => {
+          const qty = Number(it.quantity) || 1;
+          const rate = Number(it.rate) || 0;
+          return {
+            id: it.id || `item_${idx + 1}`,
+            name: it.name?.trim() || 'Service / Item',
+            category: it.category?.trim() || 'Service',
+            quantity: qty,
+            rate,
+            amount: qty * rate
+          };
+        });
+
       const receipt_metadata = {
         customerName: formData.customerName?.trim() || '',
         customerCompany: formData.customerCompany?.trim() || '',
@@ -213,7 +338,12 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
         eventDate: formData.eventDate || '',
         venue: formData.venue?.trim() || '',
         bankAccountId: formData.bankAccountId || '',
-        notes: formData.notes?.trim() || ''
+        notes: formData.notes?.trim() || '',
+        items: normalizedItems,
+        transportCharges: Number(formData.transportCharges) || 0,
+        discount: Number(formData.discount) || 0,
+        gstType: formData.gstType || 'exempt',
+        gstRate: Number(formData.gstRate) || 18
       };
 
       const payload = {
@@ -272,7 +402,12 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
       customerGst: '',
       eventDate: '',
       venue: '',
-      notes: ''
+      notes: '',
+      items: [],
+      transportCharges: 0,
+      discount: 0,
+      gstType: 'exempt',
+      gstRate: 18
     });
   };
 
@@ -293,7 +428,12 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
       customerGst: '',
       eventDate: '',
       venue: '',
-      notes: ''
+      notes: '',
+      items: [],
+      transportCharges: 0,
+      discount: 0,
+      gstType: 'exempt',
+      gstRate: 18
     });
     setShowForm(true);
   };
@@ -305,6 +445,10 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
     const df = fullSale?.dynamic_fields || {};
     const fullDoc = df.fullDocData || {};
     const meta = payment.receipt_metadata || {};
+    const salePricing = extractSalePricing(fullSale);
+
+    const resolvedItems =
+      Array.isArray(meta.items) && meta.items.length > 0 ? meta.items : salePricing.items;
 
     reset({
       sale_id: String(payment.sale_id),
@@ -326,10 +470,36 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
       customerGst: meta.customerGst || fullSale?.customers?.gst || fullDoc.customerGst || df.customerGst || '',
       eventDate: meta.eventDate || fullDoc.dueDate || df.dueDate || fullSale?.created_at?.split('T')[0] || '',
       venue: meta.venue || fullDoc.venue || df.venue || '',
-      notes: meta.notes || fullSale?.service_product || ''
+      notes: meta.notes || fullSale?.service_product || '',
+      items: resolvedItems,
+      transportCharges: meta.transportCharges ?? salePricing.transportCharges,
+      discount: meta.discount ?? salePricing.discount,
+      gstType: meta.gstType || salePricing.gstType,
+      gstRate: meta.gstRate ?? salePricing.gstRate
     });
     setShowForm(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAddItemRow = () => {
+    appendItem({
+      id: `pmt_item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: '',
+      category: 'Service',
+      quantity: 1,
+      rate: 0,
+      amount: 0
+    });
+  };
+
+  const handleApplyPastedItems = (pasted: LineItem[], mode: 'replace' | 'append') => {
+    if (mode === 'replace') {
+      replaceItems(pasted);
+    } else {
+      const existing = watchedItems.filter((it: any) => it.name?.trim() || Number(it.rate) > 0);
+      replaceItems([...existing, ...pasted]);
+    }
+    toast.success(`Added ${pasted.length} item(s) to receipt`);
   };
 
   const buildReceiptDocumentData = async (payment: any): Promise<DocumentData> => {
@@ -338,6 +508,7 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
     const df = fullSale?.dynamic_fields || {};
     const fullDoc = df.fullDocData || {};
     const meta = payment.receipt_metadata || {};
+    const salePricing = extractSalePricing(fullSale);
 
     const salePayments = paymentsBySale.get(payment.sale_id) || [payment];
     const installmentIndex = Math.max(0, salePayments.findIndex((p: any) => p.id === payment.id));
@@ -345,6 +516,14 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
     const paidUpToThis = salePayments
       .slice(0, installmentIndex + 1)
       .reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+
+    const receiptItems: LineItem[] =
+      Array.isArray(meta.items) && meta.items.length > 0 ? meta.items : salePricing.items;
+
+    const transportCharges = meta.transportCharges ?? salePricing.transportCharges;
+    const discount = meta.discount ?? salePricing.discount;
+    const gstType = meta.gstType || salePricing.gstType;
+    const gstRate = meta.gstRate ?? salePricing.gstRate;
 
     const invoiceTotal = Number(fullSale?.final_amount) || Number(payment.amount) || 0;
     const balanceRemaining = Math.max(0, invoiceTotal - paidUpToThis);
@@ -369,7 +548,6 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
 
     const venue = meta.venue || fullDoc.venue || df.venue || customerAddress;
     const eventDate = meta.eventDate || fullDoc.dueDate || df.dueDate || payment.payment_date || payment.created_at?.split('T')[0] || todayStr;
-    const particulars = meta.notes || fullSale?.service_product || 'Services';
 
     return {
       mode: 'receipt',
@@ -385,20 +563,11 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
       customerGst: meta.customerGst || fullSale?.customers?.gst || fullDoc.customerGst || df.customerGst || '',
       venue,
       bookingRef: payment.transaction_id || invoiceNumber,
-      items: [
-        {
-          id: `pmt_${payment.id}`,
-          name: `${isPartialPayment ? 'Partial Payment Received' : 'Payment Received'} — ${particulars} (Against ${invoiceNumber})`,
-          category: installmentLabel,
-          quantity: 1,
-          rate: paymentAmount,
-          amount: paymentAmount
-        }
-      ],
-      transportCharges: 0,
-      discount: 0,
-      gstType: 'exempt',
-      gstRate: 0,
+      items: receiptItems,
+      transportCharges,
+      discount,
+      gstType,
+      gstRate,
       paymentSummary: {
         isPartialPayment,
         invoiceNumber,
@@ -463,7 +632,7 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
             <CreditCard className="text-indigo-600" /> Payments &amp; Receipts History
           </h2>
           <p className="text-slate-500 text-sm mt-1">
-            Record payments, edit full client/event receipt details, and print or download A4 receipts.
+            Record payments, edit full itemized receipt details, and print or download A4 receipts.
           </p>
         </div>
         <button
@@ -477,7 +646,7 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
       {showForm && (
         <div className="bg-white p-6 md:p-8 rounded-3xl border border-slate-200 shadow-sm animate-in fade-in slide-in-from-top-4">
           <h3 className="text-lg font-bold text-slate-800 mb-6 border-b border-slate-100 pb-4">
-            {editingPaymentId ? 'Edit Payment & Receipt Details' : 'Record New Payment & Generate Receipt'}
+            {editingPaymentId ? 'Edit Payment & Itemized Receipt' : 'Record New Payment & Generate Receipt'}
           </h3>
           <form onSubmit={handleSubmit((data) => mutation.mutate(data))} className="space-y-6">
             {/* Core Payment Details */}
@@ -583,7 +752,7 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
                     type="button"
                     onClick={async () => {
                       await syncFieldsFromSaleId(Number(watchedSaleId));
-                      toast.success('Synced client & event fields from Sale / Invoice');
+                      toast.success('Synced client, event & line items from Sale / Invoice');
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition-colors self-start sm:self-auto"
                   >
@@ -618,9 +787,137 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
                   <input {...register('venue')} placeholder="Event / delivery venue" className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm outline-none" />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600">Receipt Particulars / Description</label>
-                  <input {...register('notes')} placeholder="Service / deployment description" className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm outline-none" />
+                  <label className="text-xs font-bold text-slate-600">Receipt Particulars / Summary</label>
+                  <input {...register('notes')} placeholder="Service / deployment summary" className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm outline-none" />
                 </div>
+              </div>
+            </div>
+
+            {/* Editable Itemized Breakdown for Receipt */}
+            <div className="p-5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-black text-slate-800">Itemized Receipt Breakdown</h4>
+                  <p className="text-xs text-slate-500">
+                    Each item displays individually on the Receipt PDF (just like the Quotation) and is editable here.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsPasteModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-xl text-xs font-bold transition-colors"
+                  >
+                    <ClipboardPaste size={13} /> Paste Items
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddItemRow}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors"
+                  >
+                    <Plus size={13} /> Add Item
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {itemFields.map((field, index) => {
+                  const qty = Number(watchedItems[index]?.quantity) || 0;
+                  const rate = Number(watchedItems[index]?.rate) || 0;
+                  const lineTotal = qty * rate;
+
+                  return (
+                    <div key={field.id} className="p-3 bg-white border border-slate-200 rounded-xl grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                      <div className="md:col-span-5 space-y-1">
+                        <label className="text-[10px] font-bold text-slate-400 uppercase">Item / Service</label>
+                        <input
+                          {...register(`items.${index}.name`)}
+                          placeholder="Item name..."
+                          className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold outline-none focus:bg-white"
+                        />
+                      </div>
+                      <div className="md:col-span-2 space-y-1">
+                        <label className="text-[10px] font-bold text-slate-400 uppercase">Category</label>
+                        <input
+                          {...register(`items.${index}.category`)}
+                          placeholder="Service"
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs outline-none focus:bg-white"
+                        />
+                      </div>
+                      <div className="md:col-span-1 space-y-1">
+                        <label className="text-[10px] font-bold text-slate-400 uppercase">Qty</label>
+                        <input
+                          type="number"
+                          min="1"
+                          {...register(`items.${index}.quantity`)}
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold outline-none focus:bg-white"
+                        />
+                      </div>
+                      <div className="md:col-span-2 space-y-1">
+                        <label className="text-[10px] font-bold text-slate-400 uppercase">Rate (₹)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          {...register(`items.${index}.rate`)}
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold outline-none focus:bg-white"
+                        />
+                      </div>
+                      <div className="md:col-span-2 flex items-center justify-between gap-2 pb-1">
+                        <div className="text-right flex-1">
+                          <div className="text-[10px] font-bold text-slate-400 uppercase">Amount</div>
+                          <div className="text-xs font-black font-mono text-slate-800">₹{lineTotal.toLocaleString('en-IN')}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeItem(index)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                          title="Remove item"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {itemFields.length === 0 && (
+                  <div className="p-4 text-center bg-white border border-dashed border-slate-200 rounded-xl text-xs text-slate-400">
+                    No itemized rows yet. Click &quot;Sync from Sale / Invoice&quot;, &quot;Paste Items&quot;, or &quot;Add Item&quot;.
+                  </div>
+                )}
+              </div>
+
+              {/* Transport, Discount & GST for Itemized Breakdown */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-slate-200/70">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase">Transport (₹)</label>
+                  <input type="number" step="0.01" {...register('transportCharges')} className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold outline-none" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase">Discount (₹)</label>
+                  <input type="number" step="0.01" {...register('discount')} className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold outline-none" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase">GST Type</label>
+                  <select {...register('gstType')} className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold outline-none">
+                    <option value="exempt">Exempt / Nil</option>
+                    <option value="cgst_sgst">CGST + SGST</option>
+                    <option value="igst">IGST</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase">GST Rate (%)</label>
+                  <input type="number" step="0.1" disabled={watchedGstType === 'exempt'} {...register('gstRate')} className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold outline-none disabled:opacity-50" />
+                </div>
+              </div>
+
+              <div className="text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span>
+                  Itemized Order Total: <strong className="font-mono text-slate-900">₹{itemizedTotals.grandTotal.toLocaleString('en-IN')}</strong>
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  The Receipt PDF shows this itemized order table alongside your exact Amount Paid &amp; Balance Remaining.
+                </span>
               </div>
             </div>
 
@@ -771,6 +1068,14 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
           </div>
         )}
       </div>
+
+      {/* Bulk Paste Items Modal */}
+      <BulkPasteItemsModal
+        isOpen={isPasteModalOpen}
+        onClose={() => setIsPasteModalOpen(false)}
+        onApply={handleApplyPastedItems}
+        defaultCategory="Service"
+      />
 
       {/* Built-in A4 Receipt Preview & Export Modal */}
       {previewReceiptDoc && (
