@@ -123,8 +123,26 @@ export async function exportA4PDF(elementId: string, filename: string): Promise<
   const prevTransform = scaleWrapper ? scaleWrapper.style.transform : '';
   const prevTransition = scaleWrapper ? scaleWrapper.style.transition : '';
   const prevWidth = scaleWrapper ? scaleWrapper.style.width : '';
+  const prevHeight = scaleWrapper ? scaleWrapper.style.height : '';
+
+  const savedScrolls: { el: HTMLElement; top: number; left: number }[] = [];
 
   try {
+    // Reset scroll offsets on any scrollable ancestor containers (e.g. Receipt Preview Modal)
+    let scrollAncestor: HTMLElement | null = outerContainer?.parentElement || null;
+    while (scrollAncestor && scrollAncestor !== document.body) {
+      if (scrollAncestor.scrollTop !== 0 || scrollAncestor.scrollLeft !== 0) {
+        savedScrolls.push({
+          el: scrollAncestor,
+          top: scrollAncestor.scrollTop,
+          left: scrollAncestor.scrollLeft
+        });
+        scrollAncestor.scrollTop = 0;
+        scrollAncestor.scrollLeft = 0;
+      }
+      scrollAncestor = scrollAncestor.parentElement;
+    }
+
     // Temporarily reset zoom transform & container constraints so html2canvas measures at true 1:1 A4 geometry (794px x 1123px)
     if (outerContainer) {
       outerContainer.style.width = '794px';
@@ -135,6 +153,7 @@ export async function exportA4PDF(elementId: string, filename: string): Promise<
       scaleWrapper.style.transform = 'none';
       scaleWrapper.style.transition = 'none';
       scaleWrapper.style.width = '794px';
+      scaleWrapper.style.height = 'auto';
     }
 
     // Ensure all web and system fonts are fully loaded
@@ -185,15 +204,19 @@ export async function exportA4PDF(elementId: string, filename: string): Promise<
         backgroundColor: '#ffffff',
         width: 794,
         height: 1123,
+        scrollX: 0,
+        scrollY: 0,
         windowWidth: 1200,
         windowHeight: 1600,
         onclone: (clonedDoc, clonedEl) => {
-          // Strip any residual transforms and constraints from ancestors in cloned document
+          // Strip any residual transforms, scroll offsets, and constraints from ancestors in cloned document
           let cur: HTMLElement | null = clonedEl;
           while (cur && cur !== clonedDoc.body) {
             cur.style.transform = 'none';
             cur.style.transition = 'none';
             cur.style.maxWidth = 'none';
+            cur.scrollTop = 0;
+            cur.scrollLeft = 0;
             cur = cur.parentElement;
           }
 
@@ -300,7 +323,12 @@ export async function exportA4PDF(elementId: string, filename: string): Promise<
       scaleWrapper.style.transform = prevTransform;
       scaleWrapper.style.transition = prevTransition;
       scaleWrapper.style.width = prevWidth;
+      scaleWrapper.style.height = prevHeight;
     }
+    savedScrolls.forEach(({ el, top, left }) => {
+      el.scrollTop = top;
+      el.scrollLeft = left;
+    });
   }
 }
 

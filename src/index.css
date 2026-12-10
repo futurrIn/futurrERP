@@ -63,9 +63,11 @@
     margin: 0;
   }
 
-  html, body {
+  html, body, #root {
     margin: 0 !important;
     padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
   }
 
@@ -74,16 +76,24 @@
     visibility: hidden;
   }
 
+  /* Unclip scrollable modals/wrappers so all A4 pages break cleanly */
+  .fixed, main, [class*="overflow-"] {
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+
   #document-a4-scale-wrapper,
   #document-a4-scale-wrapper * {
-    visibility: visible;
+    visibility: visible !important;
   }
 
   #document-a4-outer-container {
     position: absolute !important;
     left: 0 !important;
     top: 0 !important;
-    width: 100% !important;
+    width: 210mm !important;
     height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
@@ -91,11 +101,12 @@
   }
 
   #document-a4-scale-wrapper {
-    position: absolute !important;
+    position: relative !important;
     left: 0 !important;
     top: 0 !important;
     transform: none !important;
     width: 210mm !important;
+    height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
   }

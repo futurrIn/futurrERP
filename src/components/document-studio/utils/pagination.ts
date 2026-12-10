@@ -9,46 +9,59 @@ export interface PageChunk {
   startIndex: number;
 }
 
-/**
- * Calculates physical row height in pixels based on item name character count and line wraps.
- * - Standard 1-line item: ~34px
- * - 2-line item (name > 45 chars): ~48px
- * - 3-4 line kit/description (name > 85 chars): ~66px
- */
-export function calculateItemRowHeight(item: LineItem): number {
-  const nameLen = (item.name || '').trim().length;
-  if (nameLen > 85) return 66; // 3-4 lines
-  if (nameLen > 45) return 48; // 2 lines
-  return 34; // 1 line standard row
+export interface PaginationOptions {
+  hasPaymentSummary?: boolean;
 }
 
-// Exact ISO A4 pixel dimensions at 96 DPI
+/**
+ * Calculates physical row height in pixels based on item name length, explicit line breaks, and wrapping.
+ * The Item/Service column (~310px) fits ~40 characters per line at 12px font.
+ */
+export function calculateItemRowHeight(item: LineItem): number {
+  const rawName = (item.name || '').trim();
+  if (!rawName) return 36;
+
+  const segments = rawName.split(/\r?\n/);
+  const totalLines = segments.reduce((sum, seg) => {
+    const len = seg.trim().length;
+    return sum + Math.max(1, Math.ceil(len / 40));
+  }, 0);
+
+  return 22 + totalLines * 16;
+}
+
+// Exact ISO A4 pixel dimensions at 96 DPI (210mm x 297mm)
+export const A4_TOTAL_WIDTH = 794; // px
 export const A4_TOTAL_HEIGHT = 1123; // px
 
 // Non-item overhead budgets with safety buffers to guarantee footers never clip
-// Single Page: Header (~125) + Client (~95) + thead (~32) + Terms/Totals (~185) + Footer (~140) + buffer (~40) = ~617px
-export const SINGLE_PAGE_MAX_ITEMS_HEIGHT = 505; // px
+// Single Page: Header (~125) + Client (~95) + thead (~32) + Terms/Totals (~185) + Footer (~140) + buffer (~45)
+export const SINGLE_PAGE_MAX_ITEMS_HEIGHT = 495; // px
 
-// Multi-Page Page 1: Header (~125) + Client (~95) + thead (~32) + Running Footer (~90) + buffer (~40) = ~382px
-export const PAGE_1_MAX_ITEMS_HEIGHT = 740; // px
+// Multi-Page Page 1: Header (~125) + Client (~95) + thead (~32) + Running Footer (~90) + buffer (~45)
+export const PAGE_1_MAX_ITEMS_HEIGHT = 735; // px
 
-// Multi-Page Middle Pages: Running Header (~60) + thead (~32) + Running Footer (~90) + buffer (~35) = ~217px
-export const MIDDLE_PAGE_MAX_ITEMS_HEIGHT = 905; // px
+// Multi-Page Middle Pages: Running Header (~60) + thead (~32) + Running Footer (~90) + buffer (~40)
+export const MIDDLE_PAGE_MAX_ITEMS_HEIGHT = 900; // px
 
-// Multi-Page Last Page: Running Header (~60) + thead (~32) + Terms/Totals (~185) + Signature Footer (~140) + buffer (~35) = ~452px
-export const LAST_PAGE_MAX_ITEMS_HEIGHT = 670; // px
+// Multi-Page Last Page: Running Header (~60) + thead (~32) + Terms/Totals (~185) + Signature Footer (~140) + buffer (~40)
+export const LAST_PAGE_MAX_ITEMS_HEIGHT = 660; // px
+
+// Extra height reserved on final page when Receipt displays the Payment/Installment Balance Summary box
+const RECEIPT_SUMMARY_EXTRA_HEIGHT = 100;
 
 /**
  * Dynamic A4 Multi-Page Pagination Algorithm:
- * 1. Checks if all items + terms & totals fit safely within a single A4 page (~505px items budget).
- *    If yes -> returns 1 single page. Zero vacant space, no second page, footer fully visible.
- * 2. If items exceed single-page capacity -> enters multi-page mode.
- *    Page 1 is FILLED FIRST up to its maximum capacity (~740px items budget),
- *    and only the items that overflow past Page 1 spill over to subsequent pages.
- * 3. Terms & Banking Details and Financial Summary Box are rendered strictly on the final page.
+ * 1. Checks if all items + terms & totals fit safely within a single A4 page.
+ *    If yes -> returns 1 single page.
+ * 2. If items exceed single-page capacity -> splits into exact A4 chunks.
+ *    Page 1 fills first up to capacity, overflowing items spill onto middle pages,
+ *    and Terms & Financial Summary + Digital Signature render strictly on the final page.
  */
-export function paginateDocumentItems(items: LineItem[]): PageChunk[] {
-  // Edge case: empty document
+export function paginateDocumentItems(
+  items: LineItem[],
+  options: PaginationOptions = {}
+): PageChunk[] {
   if (!items || items.length === 0) {
     return [
       {
@@ -62,10 +75,14 @@ export function paginateDocumentItems(items: LineItem[]): PageChunk[] {
     ];
   }
 
+  const extraReserve = options.hasPaymentSummary ? RECEIPT_SUMMARY_EXTRA_HEIGHT : 0;
+  const singlePageBudget = SINGLE_PAGE_MAX_ITEMS_HEIGHT - extraReserve;
+  const lastPageBudget = LAST_PAGE_MAX_ITEMS_HEIGHT - extraReserve;
+
   const totalItemsHeight = items.reduce((sum, it) => sum + calculateItemRowHeight(it), 0);
 
   // Scenario 1: All items fit comfortably on a single A4 page
-  if (totalItemsHeight <= SINGLE_PAGE_MAX_ITEMS_HEIGHT && items.length <= 8) {
+  if (totalItemsHeight <= singlePageBudget) {
     return [
       {
         pageNumber: 1,
@@ -81,11 +98,9 @@ export function paginateDocumentItems(items: LineItem[]): PageChunk[] {
   // Scenario 2: Multi-page document. Fill Page 1 first to capacity!
   const rawChunks: { items: LineItem[]; startIndex: number }[] = [];
 
-  // Determine how many items fit on Page 1
   let p1Index = 0;
   let p1CurrentHeight = 0;
-
-  // We want Page 1 to fill greedily, but always leave at least 1-2 items for the final page summary table
+  // Leave at least 1 item for the final page so Totals/Signature never sits on a blank items page
   const maxP1Items = Math.max(1, items.length - 1);
 
   while (p1Index < maxP1Items) {
@@ -97,7 +112,6 @@ export function paginateDocumentItems(items: LineItem[]): PageChunk[] {
     p1Index++;
   }
 
-  // Guard: Page 1 must have at least 1 item
   p1Index = Math.max(1, p1Index);
 
   rawChunks.push({
@@ -112,8 +126,7 @@ export function paginateDocumentItems(items: LineItem[]): PageChunk[] {
     const remainingItems = items.slice(offset);
     const remainingHeight = remainingItems.reduce((sum, it) => sum + calculateItemRowHeight(it), 0);
 
-    // If remaining items fit on the final page with Terms & Totals
-    if (remainingHeight <= LAST_PAGE_MAX_ITEMS_HEIGHT) {
+    if (remainingHeight <= lastPageBudget) {
       rawChunks.push({
         items: remainingItems,
         startIndex: offset
@@ -121,7 +134,6 @@ export function paginateDocumentItems(items: LineItem[]): PageChunk[] {
       break;
     }
 
-    // Otherwise, fill a middle page
     let midIndex = offset;
     let midCurrentHeight = 0;
     const maxMidItems = Math.max(offset + 1, items.length - 1);

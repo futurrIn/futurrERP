@@ -162,7 +162,9 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   }, [initialData]);
 
   const totals = calculateDocumentTotals(docData);
-  const pageCount = paginateDocumentItems(docData.items).length;
+  const pageCount = paginateDocumentItems(docData.items, {
+    hasPaymentSummary: Boolean(docData.mode === 'receipt' && docData.paymentSummary)
+  }).length;
 
   // Auto-persist draft to localStorage on any change so user inputs never vanish
   useEffect(() => {
@@ -499,36 +501,6 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
 
   return (
     <div className="space-y-4 w-full animate-in fade-in duration-300 pb-20 lg:pb-6">
-      {/* Print-only stylesheet to enforce strict A4 printing */}
-      <style>{`
-        @media print {
-          body * {
-            visibility: hidden !important;
-          }
-          #document-a4-sheet, #document-a4-sheet * {
-            visibility: visible !important;
-          }
-          #document-a4-sheet {
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: 100% !important;
-            max-width: 210mm !important;
-            min-height: 297mm !important;
-            box-shadow: none !important;
-            border: none !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            background: white !important;
-            transform: none !important;
-          }
-          @page {
-            size: A4 portrait;
-            margin: 0;
-          }
-        }
-      `}</style>
-
       {/* Top Banner & Mode Navigation Bar */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-5 space-y-3.5 sm:space-y-4 w-full">
         {/* Row 1: Brand title and customer loader */}

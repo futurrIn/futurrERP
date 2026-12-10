@@ -11,7 +11,9 @@ interface DocumentA4PreviewProps {
 
 export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scale = 1 }) => {
   const totals = calculateDocumentTotals(data);
-  const pages = paginateDocumentItems(data.items);
+  const pages = paginateDocumentItems(data.items, {
+    hasPaymentSummary: Boolean(data.mode === 'receipt' && data.paymentSummary)
+  });
   const totalPages = pages.length;
   const pageGapPx = 32;
   const unscaledHeight = totalPages * 1123 + (totalPages - 1) * pageGapPx;
