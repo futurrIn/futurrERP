@@ -17,6 +17,8 @@ export interface BankAccount {
   accountHolder: string;
   upiId: string;
   label?: string;
+  accountType?: 'Bank' | 'Cash';
+  openingBalance?: number;
   isDefault?: boolean;
 }
 

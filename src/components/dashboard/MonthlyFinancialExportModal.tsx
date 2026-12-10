@@ -14,7 +14,12 @@ import {
 import { format, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
 import { toast } from 'react-hot-toast';
-import { getLiabilityEffectiveDate, isLiabilityAlreadyInExpenses, isLoanRepaymentLiability } from '../../utils/accounting';
+import {
+  getLiabilityEffectiveDate,
+  getVendorPaymentEffectiveDate,
+  isLiabilityAlreadyInExpenses,
+  isLoanRepaymentLiability
+} from '../../utils/accounting';
 
 interface MonthlyFinancialExportModalProps {
   isOpen: boolean;
@@ -25,6 +30,8 @@ interface MonthlyFinancialExportModalProps {
   allAdvances?: any[];
   capital?: any[];
   liabilities?: any[];
+  vendorBills?: any[];
+  vendorPayments?: any[];
 }
 
 export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalProps> = ({
@@ -35,7 +42,9 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
   sales = [],
   allAdvances = [],
   capital = [],
-  liabilities = []
+  liabilities = [],
+  vendorBills = [],
+  vendorPayments = []
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>('all'); // 'all' or 'YYYY-MM'
   const [statusFilter, setStatusFilter] = useState<'approved' | 'all'>('approved');
@@ -77,6 +86,13 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
       }
     });
 
+    vendorPayments.forEach(vp => {
+      const d = getVendorPaymentEffectiveDate(vp);
+      if (!isNaN(d.getTime())) {
+        monthSet.add(format(d, 'yyyy-MM'));
+      }
+    });
+
     return Array.from(monthSet)
       .sort((a, b) => b.localeCompare(a))
       .map(ym => {
@@ -87,7 +103,7 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
           label: format(dateObj, 'MMMM yyyy')
         };
       });
-  }, [payments, teamExpenses]);
+  }, [payments, teamExpenses, liabilities, vendorPayments]);
 
   // Filtered dataset according to user's month & status criteria
   const filteredData = useMemo(() => {
@@ -122,11 +138,13 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
     });
     const validPaidOperatingBills = validPaidLiabilities.filter(l => !isLoanRepaymentLiability(l));
     const validPaidLoanRepayments = validPaidLiabilities.filter(l => isLoanRepaymentLiability(l));
+    const validVendorPayments = vendorPayments.filter(vp => matchesMonth(getVendorPaymentEffectiveDate(vp)));
 
     const totalInflow = validPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
     const claimsOutflow = validExpenses.reduce((sum, e) => sum + (Number(e.totalAmount) || 0), 0);
     const billsOutflow = validPaidOperatingBills.reduce((sum, l) => sum + (Number(l.amount) || 0), 0);
-    const totalOutflow = claimsOutflow + billsOutflow;
+    const vendorOutflow = validVendorPayments.reduce((sum, vp) => sum + (Number(vp.amount) || 0), 0);
+    const totalOutflow = claimsOutflow + billsOutflow + vendorOutflow;
     const netProfit = totalInflow - totalOutflow;
 
     return {
@@ -136,16 +154,18 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
       capital: validCapital,
       paidOperatingBills: validPaidOperatingBills,
       paidLoanRepayments: validPaidLoanRepayments,
+      vendorPayments: validVendorPayments,
       totalInflow,
       claimsOutflow,
       billsOutflow,
+      vendorOutflow,
       totalOutflow,
       netProfit,
       claimsCount: validExpenses.length,
       billsCount: validPaidOperatingBills.length,
       revenueCount: validPayments.length
     };
-  }, [payments, teamExpenses, allAdvances, capital, liabilities, selectedMonth, statusFilter]);
+  }, [payments, teamExpenses, allAdvances, capital, liabilities, vendorPayments, selectedMonth, statusFilter]);
 
   const handleExportExcel = () => {
     try {
@@ -164,6 +184,7 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
         monthLabel: string;
         inflow: number;
         claimsOutflow: number;
+        vendorOutflow: number;
         billsOutflow: number;
         loanRepayments: number;
         capital: number;
@@ -182,6 +203,7 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
           monthLabel: m.label,
           inflow: 0,
           claimsOutflow: 0,
+          vendorOutflow: 0,
           billsOutflow: 0,
           loanRepayments: 0,
           capital: 0,
@@ -213,6 +235,13 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
         }
       });
 
+      filteredData.vendorPayments.forEach(vp => {
+        const key = format(getVendorPaymentEffectiveDate(vp), 'yyyy-MM');
+        if (monthlySummaryMap[key]) {
+          monthlySummaryMap[key].vendorOutflow += Number(vp.amount) || 0;
+        }
+      });
+
       filteredData.paidLoanRepayments.forEach(l => {
         const key = format(getLiabilityEffectiveDate(l), 'yyyy-MM');
         if (monthlySummaryMap[key]) {
@@ -237,13 +266,14 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
       const summaryRows = Object.values(monthlySummaryMap)
         .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
         .map(row => {
-          const totalOutflow = row.claimsOutflow + row.billsOutflow;
+          const totalOutflow = row.claimsOutflow + row.vendorOutflow + row.billsOutflow;
           const net = row.inflow - totalOutflow;
           const margin = row.inflow > 0 ? ((net / row.inflow) * 100).toFixed(1) + '%' : '0.0%';
           return {
             'Financial Month': row.monthLabel,
             'Total Inflow / Revenue (₹)': Math.round(row.inflow),
             'Employee Claims (₹)': Math.round(row.claimsOutflow),
+            'Company Vendor Payouts (₹)': Math.round(row.vendorOutflow),
             'Paid Operating Bills (₹)': Math.round(row.billsOutflow),
             'Total Operating Expenses (₹)': Math.round(totalOutflow),
             'Net Profit / Balance (₹)': Math.round(net),
@@ -265,6 +295,7 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
         'Financial Month': 'TOTAL CUMULATIVE',
         'Total Inflow / Revenue (₹)': totalInflowAll,
         'Employee Claims (₹)': summaryRows.reduce((sum, r) => sum + r['Employee Claims (₹)'], 0),
+        'Company Vendor Payouts (₹)': summaryRows.reduce((sum, r) => sum + r['Company Vendor Payouts (₹)'], 0),
         'Paid Operating Bills (₹)': summaryRows.reduce((sum, r) => sum + r['Paid Operating Bills (₹)'], 0),
         'Total Operating Expenses (₹)': totalOutflowAll,
         'Net Profit / Balance (₹)': totalNetAll,
@@ -482,6 +513,42 @@ export const MonthlyFinancialExportModal: React.FC<MonthlyFinancialExportModalPr
         { wch: 14 }, { wch: 14 }, { wch: 15 }, { wch: 14 }, { wch: 12 }, { wch: 16 }, { wch: 18 }
       ];
       XLSX.utils.book_append_sheet(wb, wsLiabilities, 'Liabilities & Bills');
+
+      // -------------------------------------------------------------
+      // SHEET 6: Company Vendor Bills & Payouts
+      // -------------------------------------------------------------
+      const vendorBillRows = vendorBills.map(b => ({
+        'Record Type': 'Vendor Bill',
+        'Date': b.bill_date || '-',
+        'Vendor': b.vendors?.name || '-',
+        'Bill / Ref #': b.bill_number || `#${b.id}`,
+        'Category': b.category || '-',
+        'Subtotal (₹)': Number(b.subtotal) || 0,
+        'Input GST (₹)': Number(b.gst_amount) || 0,
+        'TDS (₹)': Number(b.tds_amount) || 0,
+        'Amount (₹)': Number(b.total_amount) || 0,
+        'Status': b.status || 'Pending',
+        'Account / Method': '-'
+      }));
+      const vendorPayoutRows = filteredData.vendorPayments.map(vp => ({
+        'Record Type': 'Vendor Payout',
+        'Date': vp.payment_date || '-',
+        'Vendor': vp.vendors?.name || '-',
+        'Bill / Ref #': vp.vendor_bills?.bill_number || vp.transaction_id || 'Direct',
+        'Category': vp.vendors?.category || 'Vendor Payout',
+        'Subtotal (₹)': Number(vp.amount) || 0,
+        'Input GST (₹)': 0,
+        'TDS (₹)': 0,
+        'Amount (₹)': Number(vp.amount) || 0,
+        'Status': 'Paid',
+        'Account / Method': `${vp.payment_method || 'Bank'} (${vp.bank_account_id || 'Default'})`
+      }));
+      const wsVendors = XLSX.utils.json_to_sheet([...vendorPayoutRows, ...vendorBillRows]);
+      wsVendors['!cols'] = [
+        { wch: 15 }, { wch: 14 }, { wch: 24 }, { wch: 18 }, { wch: 20 },
+        { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 15 }, { wch: 24 }
+      ];
+      XLSX.utils.book_append_sheet(wb, wsVendors, 'Vendor Bills & Payouts');
 
       // Trigger file download
       const filename = `Futurr_Financial_Report_${monthLabel}_${format(new Date(), 'yyyy-MM-dd')}.xlsx`;

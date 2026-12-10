@@ -18,16 +18,19 @@ import {
   Percent,
   Flame,
   PiggyBank,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Landmark
 } from 'lucide-react';
 import { format, subDays } from 'date-fns';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import MonthlyFinancialExportModal from './MonthlyFinancialExportModal';
 import {
+  computeAccountBalances,
   computeFinancialSummary,
   getExpenseEffectiveDate,
   getLiabilityEffectiveDate,
-  getPaymentEffectiveDate
+  getPaymentEffectiveDate,
+  getVendorPaymentEffectiveDate
 } from '../../utils/accounting';
 
 const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void }) => {
@@ -60,6 +63,18 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
     enabled: ['Admin', 'Accountant'].includes(profile?.role || '')
   });
 
+  const { data: vendorBills = [] } = useQuery({
+    queryKey: ['vendor-bills'],
+    queryFn: () => api.getVendorBills(),
+    enabled: ['Admin', 'Accountant'].includes(profile?.role || '')
+  });
+
+  const { data: vendorPayments = [] } = useQuery({
+    queryKey: ['vendor-payments'],
+    queryFn: () => api.getVendorPayments(),
+    enabled: ['Admin', 'Accountant'].includes(profile?.role || '')
+  });
+
   const { data: settings } = useQuery({
     queryKey: ['settings'],
     queryFn: api.getSettings
@@ -72,6 +87,8 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
   const [activeChart, setActiveChart] = useState<'revenue' | 'expenses' | 'both'>('both');
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
 
+  const bankAccounts = settings?.bank_accounts || [];
+
   // Unified Financial Summary
   const summary = useMemo(() => {
     return computeFinancialSummary({
@@ -81,14 +98,30 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
       allAdvances,
       liabilities,
       capital,
+      vendorBills,
+      vendorPayments,
+      bankAccounts,
       monthlyBudget: settings?.monthlyBudget || 0,
       timeframe
     });
-  }, [payments, teamExpenses, sales, allAdvances, liabilities, capital, settings, timeframe]);
+  }, [payments, teamExpenses, sales, allAdvances, liabilities, capital, vendorBills, vendorPayments, bankAccounts, settings, timeframe]);
+
+  const accountBalances = useMemo(() => {
+    return computeAccountBalances({
+      bankAccounts,
+      payments,
+      capital,
+      vendorPayments,
+      teamExpenses,
+      liabilities,
+      allAdvances
+    });
+  }, [bankAccounts, payments, capital, vendorPayments, teamExpenses, liabilities, allAdvances]);
 
   const filteredPayments = summary.filteredPayments;
   const filteredTeamExpenses = summary.filteredApprovedExpenses;
   const filteredPaidBills = summary.filteredPaidOperatingLiabilities;
+  const filteredVendorPayments = summary.filteredVendorPayments;
 
   // Finance Metrics Calculation
   const financeMetrics = useMemo(() => {
@@ -138,7 +171,7 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
         {
           label: `Operating Exp. (${periodTag})`,
           value: `₹${summary.totalExp.toLocaleString('en-IN')}`,
-          sub: `Claims ₹${summary.periodClaimsExpense.toLocaleString('en-IN')} + Bills ₹${summary.periodBillsExpense.toLocaleString('en-IN')}`,
+          sub: `Claims ₹${summary.periodClaimsExpense.toLocaleString('en-IN')} + Vendors ₹${summary.periodVendorExpense.toLocaleString('en-IN')} + Bills ₹${summary.periodBillsExpense.toLocaleString('en-IN')}`,
           icon: TrendingDown,
           color: 'bg-rose-500'
         },
@@ -146,7 +179,7 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
       second: [
         { label: `Net Profit (${periodTag})`, value: `₹${summary.netProfit.toLocaleString('en-IN')}`, sub: 'Income - Operating Exp.', icon: Activity, color: 'bg-indigo-600' },
         { label: 'Pending Receivables', value: `₹${summary.pendingCustomerPayments.toLocaleString('en-IN')}`, sub: `${summary.pendingSales.length} confirmed sales`, icon: Clock, color: 'bg-amber-500' },
-        { label: 'Payables / Liabilities', value: `₹${summary.totalLiabilities.toLocaleString('en-IN')}`, sub: `₹${summary.overdueLiabilities.toLocaleString('en-IN')} overdue`, icon: CreditCard, color: 'bg-rose-600' },
+        { label: 'Payables / Liabilities', value: `₹${summary.totalPayables.toLocaleString('en-IN')}`, sub: `₹${summary.overduePayables.toLocaleString('en-IN')} overdue`, icon: CreditCard, color: 'bg-rose-600' },
         { label: 'Monthly Burn Rate', value: `₹${Math.round(summary.monthlyBurnRate).toLocaleString('en-IN')}`, sub: `${summary.runwayMonths.toFixed(1)} mo runway`, icon: Flame, color: 'bg-orange-500' },
         { label: 'Budget Used (Month)', value: `${summary.budgetUsedPercent.toFixed(1)}%`, sub: `₹${summary.currentMonthExpenses.toLocaleString('en-IN')} of ₹${monthlyBudget.toLocaleString('en-IN')}`, icon: Percent, color: summary.budgetUsedPercent > 80 ? 'bg-red-500' : 'bg-emerald-500' },
         { label: 'Emp. Advances', value: `₹${summary.outstandingAdvances.toLocaleString('en-IN')}`, sub: `${summary.pendingSettlements} pending`, icon: Wallet, color: 'bg-purple-500' },
@@ -154,11 +187,12 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
       expenseBreakdown: [
         { label: 'Travel Allowance', value: `₹${travelTotal.toLocaleString('en-IN')}`, icon: TrendingUp, color: 'bg-blue-500' },
         { label: 'Food & Accommodation', value: `₹${foodAccTotal.toLocaleString('en-IN')}`, icon: Activity, color: 'bg-orange-500' },
-        { label: 'Purchases & Operating Bills', value: `₹${(purchaseTotal + billsTotal).toLocaleString('en-IN')}`, icon: CreditCard, color: 'bg-emerald-500' },
+        { label: 'Emp. Purchases & Bills', value: `₹${(purchaseTotal + billsTotal).toLocaleString('en-IN')}`, icon: CreditCard, color: 'bg-emerald-500' },
+        { label: 'Company Vendor Payouts', value: `₹${summary.periodVendorExpense.toLocaleString('en-IN')}`, icon: Landmark, color: 'bg-indigo-600' },
       ],
       alerts: [
         ...(summary.pendingCustomerPayments > 0 ? [{ type: 'warning', msg: `${summary.pendingSales.length} pending customer receivables totaling ₹${summary.pendingCustomerPayments.toLocaleString('en-IN')}` }] : []),
-        ...(summary.overdueLiabilities > 0 ? [{ type: 'error', msg: `₹${summary.overdueLiabilities.toLocaleString('en-IN')} in overdue liabilities require immediate attention.` }] : []),
+        ...(summary.overduePayables > 0 ? [{ type: 'error', msg: `₹${summary.overduePayables.toLocaleString('en-IN')} in overdue payables/bills require immediate attention.` }] : []),
         ...(teamExpenses.filter(e => e.status === 'Pending').length > 0 ? [{ type: 'info', msg: `${teamExpenses.filter(e => e.status === 'Pending').length} expense claims pending approval.` }] : []),
         ...(summary.budgetUsedPercent > 80 ? [{ type: 'error', msg: `Budget alert: ${summary.budgetUsedPercent.toFixed(1)}% of monthly budget utilized.` }] : []),
         ...(summary.pendingSettlements > 0 ? [{ type: 'warning', msg: `${summary.pendingSettlements} employee advances awaiting settlement.` }] : []),
@@ -195,7 +229,8 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
       [
         ...filteredPayments.map(getPaymentEffectiveDate),
         ...filteredTeamExpenses.map(getExpenseEffectiveDate),
-        ...filteredPaidBills.map(getLiabilityEffectiveDate)
+        ...filteredPaidBills.map(getLiabilityEffectiveDate),
+        ...filteredVendorPayments.map(getVendorPaymentEffectiveDate)
       ].forEach(d => {
         if (!isNaN(d.getTime()) && d < oldest) oldest = d;
       });
@@ -230,9 +265,10 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
     filteredPayments.forEach(p => processPoint(getPaymentEffectiveDate(p), Number(p.amount) || 0, 'revenue'));
     filteredTeamExpenses.forEach(e => processPoint(getExpenseEffectiveDate(e), Number(e.totalAmount) || 0, 'expenses'));
     filteredPaidBills.forEach(l => processPoint(getLiabilityEffectiveDate(l), Number(l.amount) || 0, 'expenses'));
+    filteredVendorPayments.forEach(vp => processPoint(getVendorPaymentEffectiveDate(vp), Number(vp.amount) || 0, 'expenses'));
 
     return Object.values(grouped).sort((a, b) => a.sortKey - b.sortKey).map(({ name, revenue, expenses }) => ({ name, revenue, expenses }));
-  }, [filteredPayments, filteredTeamExpenses, filteredPaidBills, timeframe]);
+  }, [filteredPayments, filteredTeamExpenses, filteredPaidBills, filteredVendorPayments, timeframe]);
 
   return (
     <div className="space-y-6 md:space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 px-4 md:px-0 pb-20">
@@ -299,6 +335,38 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
             ))}
           </div>
 
+          {/* Company Bank & Cash Account Balances */}
+          {accountBalances.length > 0 && (
+            <div className="bg-slate-900 text-white p-5 rounded-3xl shadow-sm">
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-2">
+                  <Landmark size={14} className="text-emerald-400" /> Company Accounts Live Balances
+                </p>
+                <span className="text-[11px] text-slate-400 font-medium">
+                  Combined Cash: ₹{Math.round(summary.cashAvailable).toLocaleString('en-IN')}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {accountBalances.map((acc: any) => (
+                  <div key={acc.id} className="bg-white/10 border border-white/10 rounded-2xl p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white truncate">{acc.bankName}</span>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-slate-200 font-semibold">
+                        {acc.isDefault ? 'Primary' : acc.accountType || 'Bank'}
+                      </span>
+                    </div>
+                    <div className={`text-lg font-black mt-1 ${acc.balance >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      ₹{Math.round(acc.balance).toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-[10px] text-slate-300 mt-0.5 truncate">
+                      {acc.label || acc.accountNumber} • Vendors Out: ₹{Math.round(acc.vendorOutflows).toLocaleString('en-IN')}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Second Row: Specific Metrics */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 md:gap-6">
             {financeMetrics.second.map((stat, i) => (
@@ -318,7 +386,7 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
           </div>
 
           {/* Third Row: Expense Breakdown */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 md:gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
             {financeMetrics.expenseBreakdown.map((stat, i) => (
               <div key={i} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm relative overflow-hidden group hover:border-slate-300 transition-colors">
                 <div className={`absolute -right-4 -top-4 opacity-5 ${stat.color.replace('bg-', 'text-')} group-hover:scale-110 transition-transform`}>
@@ -405,7 +473,8 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
                   {[
                     ...filteredPayments.map(p => ({ ...p, _type: 'payment', _dt: getPaymentEffectiveDate(p).getTime() })),
                     ...filteredTeamExpenses.map(e => ({ ...e, _type: 'expense', _dt: getExpenseEffectiveDate(e).getTime() })),
-                    ...filteredPaidBills.map(l => ({ ...l, _type: 'bill', _dt: getLiabilityEffectiveDate(l).getTime() }))
+                    ...filteredPaidBills.map(l => ({ ...l, _type: 'bill', _dt: getLiabilityEffectiveDate(l).getTime() })),
+                    ...filteredVendorPayments.map(vp => ({ ...vp, _type: 'vendor_payment', _dt: getVendorPaymentEffectiveDate(vp).getTime() }))
                   ]
                     .sort((a, b) => b._dt - a._dt)
                     .slice(0, 5)
@@ -419,9 +488,11 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
                             <p className="text-sm font-black text-slate-800 line-clamp-1">
                               {item._type === 'payment'
                                 ? `Payment ${item.receipt_number}`
-                                : item._type === 'bill'
-                                  ? `Bill Paid: ${item.title}`
-                                  : 'Expense Claim'}
+                                : item._type === 'vendor_payment'
+                                  ? `Vendor Payout: ${item.vendors?.name || 'Vendor'}`
+                                  : item._type === 'bill'
+                                    ? `Bill Paid: ${item.title}`
+                                    : 'Expense Claim'}
                             </p>
                             <p className="text-xs font-medium text-slate-400">{format(new Date(item._dt), 'dd MMM yyyy')}</p>
                           </div>
@@ -454,6 +525,8 @@ const Dashboard = ({ onNavigateToHistory }: { onNavigateToHistory: () => void })
           allAdvances={allAdvances}
           capital={capital}
           liabilities={liabilities}
+          vendorBills={vendorBills}
+          vendorPayments={vendorPayments}
         />
       )}
     </div>

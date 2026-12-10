@@ -61,6 +61,11 @@ export function getPaymentEffectiveDate(payment: any): Date {
   return raw ? new Date(raw) : new Date();
 }
 
+export function getVendorPaymentEffectiveDate(payment: any): Date {
+  const raw = payment?.payment_date || payment?.created_at;
+  return raw ? new Date(raw) : new Date();
+}
+
 export function isInTimeframe(date: Date, timeframe: TimeframeOption, now: Date = new Date()): boolean {
   if (timeframe === 'all') return true;
   if (isNaN(date.getTime())) return false;
@@ -82,6 +87,9 @@ export function computeFinancialSummary({
   allAdvances = [],
   liabilities = [],
   capital = [],
+  vendorBills = [],
+  vendorPayments = [],
+  bankAccounts = [],
   monthlyBudget = 0,
   timeframe = '1m',
   now = new Date()
@@ -92,6 +100,9 @@ export function computeFinancialSummary({
   allAdvances: any[];
   liabilities: any[];
   capital: any[];
+  vendorBills?: any[];
+  vendorPayments?: any[];
+  bankAccounts?: any[];
   monthlyBudget?: number;
   timeframe?: TimeframeOption;
   now?: Date;
@@ -103,10 +114,12 @@ export function computeFinancialSummary({
   const paidLoanRepayments = paidLiabilities.filter((l: any) => isLoanRepaymentLiability(l));
 
   // All-time cash & balance components
+  const totalOpeningBalance = bankAccounts.reduce((sum, acc: any) => sum + (Number(acc.openingBalance) || 0), 0);
   const allTimeIncome = completedPayments.reduce((sum, p: any) => sum + (Number(p.amount) || 0), 0);
   const allTimeApprovedExpenses = approvedExpenses.reduce((sum, e: any) => sum + (Number(e.totalAmount) || 0), 0);
   const allTimePaidOperatingLiabilities = paidOperatingLiabilities.reduce((sum, l: any) => sum + (Number(l.amount) || 0), 0);
   const allTimePaidLoanRepayments = paidLoanRepayments.reduce((sum, l: any) => sum + (Number(l.amount) || 0), 0);
+  const allTimeVendorPayments = vendorPayments.reduce((sum, vp: any) => sum + (Number(vp.amount) || 0), 0);
 
   const outstandingAdvances = allAdvances
     .filter((a: any) => a.status !== 'Cancelled')
@@ -125,13 +138,15 @@ export function computeFinancialSummary({
     .reduce((sum, c: any) => sum + (Number(c.amount) || 0), 0);
   const outstandingDebt = Math.max(0, totalLoansRaised - allTimePaidLoanRepayments);
 
-  // Real-time cumulative cash: Inflows + Capital - Approved Claims - Paid Bills - Loan Repayments - Unsettled/Written-off Advances
+  // Real-time cumulative cash: Opening + Inflows + Capital - Approved Claims - Paid Bills - Loan Repayments - Vendor Payouts - Advances
   const cashAvailable =
+    totalOpeningBalance +
     allTimeIncome +
     totalCapitalRaised -
     allTimeApprovedExpenses -
     allTimePaidOperatingLiabilities -
     allTimePaidLoanRepayments -
+    allTimeVendorPayments -
     outstandingAdvances -
     writtenOffAdvances;
 
@@ -141,11 +156,15 @@ export function computeFinancialSummary({
   const filteredPaidOperatingLiabilities = paidOperatingLiabilities.filter((l: any) =>
     isInTimeframe(getLiabilityEffectiveDate(l), timeframe, now)
   );
+  const filteredVendorPayments = vendorPayments.filter((vp: any) =>
+    isInTimeframe(getVendorPaymentEffectiveDate(vp), timeframe, now)
+  );
 
   const totalIncome = filteredPayments.reduce((sum, p: any) => sum + (Number(p.amount) || 0), 0);
   const periodClaimsExpense = filteredApprovedExpenses.reduce((sum, e: any) => sum + (Number(e.totalAmount) || 0), 0);
   const periodBillsExpense = filteredPaidOperatingLiabilities.reduce((sum, l: any) => sum + (Number(l.amount) || 0), 0);
-  const totalExp = periodClaimsExpense + periodBillsExpense;
+  const periodVendorExpense = filteredVendorPayments.reduce((sum, vp: any) => sum + (Number(vp.amount) || 0), 0);
+  const totalExp = periodClaimsExpense + periodBillsExpense + periodVendorExpense;
   const netProfit = totalIncome - totalExp;
 
   // Accounts Receivable (exclude unconverted quotations and already-paid sales)
@@ -158,23 +177,44 @@ export function computeFinancialSummary({
     .reduce((sum, p: any) => sum + (Number(p.amount) || 0), 0);
   const pendingCustomerPayments = Math.max(0, totalSalesAmount - totalPaidAgainstPending);
 
-  // Pending & Overdue Liabilities (Accounts Payable)
+  // Pending & Overdue Liabilities + Company Vendor Bills (Accounts Payable)
   const pendingLiabilitiesList = liabilities.filter((l: any) => l.status === 'Pending');
   const totalLiabilities = pendingLiabilitiesList.reduce((sum, l: any) => sum + (Number(l.amount) || 0), 0);
   const overdueLiabilities = pendingLiabilitiesList
-    .filter((l: any) => isPast(new Date(l.due_date)))
+    .filter((l: any) => l.due_date && isPast(new Date(l.due_date)))
     .reduce((sum, l: any) => sum + (Number(l.amount) || 0), 0);
+
+  const paidByBillMap: Record<number, number> = {};
+  vendorPayments.forEach((vp: any) => {
+    if (vp.bill_id) {
+      paidByBillMap[vp.bill_id] = (paidByBillMap[vp.bill_id] || 0) + (Number(vp.amount) || 0);
+    }
+  });
+  const pendingVendorBills = vendorBills.filter((b: any) => b.status !== 'Paid' && b.status !== 'Cancelled');
+  const pendingVendorBillsTotal = pendingVendorBills.reduce((sum, b: any) => {
+    const due = Math.max(0, (Number(b.total_amount) || 0) - (paidByBillMap[b.id] || 0));
+    return sum + due;
+  }, 0);
+  const overdueVendorBills = pendingVendorBills
+    .filter((b: any) => b.due_date && isPast(new Date(b.due_date)))
+    .reduce((sum, b: any) => {
+      const due = Math.max(0, (Number(b.total_amount) || 0) - (paidByBillMap[b.id] || 0));
+      return sum + due;
+    }, 0);
+  const totalPayables = totalLiabilities + pendingVendorBillsTotal;
+  const overduePayables = overdueLiabilities + overdueVendorBills;
 
   // Monthly Burn Rate (All-time operating outflows divided by active calendar months)
   const allOutflowDates = [
     ...approvedExpenses.map(getExpenseEffectiveDate),
-    ...paidOperatingLiabilities.map(getLiabilityEffectiveDate)
+    ...paidOperatingLiabilities.map(getLiabilityEffectiveDate),
+    ...vendorPayments.map(getVendorPaymentEffectiveDate)
   ].filter((d) => !isNaN(d.getTime()));
 
   const oldestOutflowDate =
     allOutflowDates.length > 0 ? new Date(Math.min(...allOutflowDates.map((d) => d.getTime()))) : now;
   const activeMonths = Math.max(1, differenceInCalendarMonths(now, oldestOutflowDate) + 1);
-  const totalAllTimeOperatingExp = allTimeApprovedExpenses + allTimePaidOperatingLiabilities;
+  const totalAllTimeOperatingExp = allTimeApprovedExpenses + allTimePaidOperatingLiabilities + allTimeVendorPayments;
   const monthlyBurnRate = totalAllTimeOperatingExp / activeMonths;
   const runwayMonths = monthlyBurnRate > 0 ? Math.max(0, cashAvailable / monthlyBurnRate) : 0;
 
@@ -187,14 +227,19 @@ export function computeFinancialSummary({
   const currentMonthBills = paidOperatingLiabilities
     .filter((l: any) => isWithinInterval(getLiabilityEffectiveDate(l), { start: monthStart, end: monthEnd }))
     .reduce((sum, l: any) => sum + (Number(l.amount) || 0), 0);
-  const currentMonthExpenses = currentMonthClaims + currentMonthBills;
+  const currentMonthVendorPayouts = vendorPayments
+    .filter((vp: any) => isWithinInterval(getVendorPaymentEffectiveDate(vp), { start: monthStart, end: monthEnd }))
+    .reduce((sum, vp: any) => sum + (Number(vp.amount) || 0), 0);
+  const currentMonthExpenses = currentMonthClaims + currentMonthBills + currentMonthVendorPayouts;
   const budgetUsedPercent = monthlyBudget > 0 ? (currentMonthExpenses / monthlyBudget) * 100 : 0;
 
   return {
+    totalOpeningBalance,
     allTimeIncome,
     allTimeApprovedExpenses,
     allTimePaidOperatingLiabilities,
     allTimePaidLoanRepayments,
+    allTimeVendorPayments,
     outstandingAdvances,
     writtenOffAdvances,
     pendingSettlements,
@@ -205,18 +250,118 @@ export function computeFinancialSummary({
     filteredPayments,
     filteredApprovedExpenses,
     filteredPaidOperatingLiabilities,
+    filteredVendorPayments,
     totalIncome,
     periodClaimsExpense,
     periodBillsExpense,
+    periodVendorExpense,
     totalExp,
     netProfit,
     pendingSales,
     pendingCustomerPayments,
     totalLiabilities,
     overdueLiabilities,
+    pendingVendorBillsCount: pendingVendorBills.length,
+    pendingVendorBillsTotal,
+    overdueVendorBills,
+    totalPayables,
+    overduePayables,
     monthlyBurnRate,
     runwayMonths,
     currentMonthExpenses,
     budgetUsedPercent
   };
+}
+
+/**
+ * Computes per-company-account live balances (Opening + Inflows - Outflows)
+ * attributing untagged historical records to the primary default account.
+ */
+export function computeAccountBalances({
+  bankAccounts = [],
+  payments = [],
+  capital = [],
+  vendorPayments = [],
+  teamExpenses = [],
+  liabilities = [],
+  allAdvances = []
+}: {
+  bankAccounts: any[];
+  payments: any[];
+  capital: any[];
+  vendorPayments?: any[];
+  teamExpenses?: any[];
+  liabilities?: any[];
+  allAdvances?: any[];
+}) {
+  if (!bankAccounts || bankAccounts.length === 0) return [];
+
+  const defaultAcc = bankAccounts.find((a: any) => a.isDefault) || bankAccounts[0];
+  const accountMap = new Map<string, any>();
+
+  bankAccounts.forEach((acc: any) => {
+    const openingBalance = Number(acc.openingBalance) || 0;
+    accountMap.set(acc.id, {
+      ...acc,
+      openingBalance,
+      totalInflows: 0,
+      totalOutflows: 0,
+      vendorOutflows: 0,
+      balance: openingBalance
+    });
+  });
+
+  const resolveBucket = (rawId?: string | null) => {
+    if (rawId && accountMap.has(rawId)) return accountMap.get(rawId);
+    return accountMap.get(defaultAcc.id);
+  };
+
+  payments
+    .filter((p: any) => p.status !== 'Failed')
+    .forEach((p: any) => {
+      const bucket = resolveBucket(p.bank_account_id || p.receipt_metadata?.bankAccountId);
+      if (bucket) bucket.totalInflows += Number(p.amount) || 0;
+    });
+
+  capital.forEach((c: any) => {
+    const bucket = resolveBucket(c.bank_account_id);
+    if (bucket) bucket.totalInflows += Number(c.amount) || 0;
+  });
+
+  vendorPayments.forEach((vp: any) => {
+    const amt = Number(vp.amount) || 0;
+    const bucket = resolveBucket(vp.bank_account_id);
+    if (bucket) {
+      bucket.totalOutflows += amt;
+      bucket.vendorOutflows += amt;
+    }
+  });
+
+  teamExpenses
+    .filter((e: any) => e.status === 'Approved')
+    .forEach((e: any) => {
+      const bucket = resolveBucket(null);
+      if (bucket) bucket.totalOutflows += Number(e.totalAmount) || 0;
+    });
+
+  liabilities
+    .filter((l: any) => l.status === 'Paid' && !isLiabilityAlreadyInExpenses(l))
+    .forEach((l: any) => {
+      const bucket = resolveBucket(l.bank_account_id);
+      if (bucket) bucket.totalOutflows += Number(l.amount) || 0;
+    });
+
+  allAdvances
+    .filter((a: any) => a.status !== 'Cancelled')
+    .forEach((a: any) => {
+      const bucket = resolveBucket(a.bank_account_id);
+      if (bucket) {
+        bucket.totalOutflows += (Number(a.remaining_amount) || 0) + (Number(a.written_off_amount) || 0);
+      }
+    });
+
+  return Array.from(accountMap.values()).map((acc) => ({
+    ...acc,
+    balance: acc.openingBalance + acc.totalInflows - acc.totalOutflows
+  }));
 }

@@ -28,6 +28,8 @@ import InvestorProfile from './components/capital/InvestorProfile';
 import NewInvestmentForm from './components/capital/NewInvestmentForm';
 import ReportsView from './components/reports/ReportsView';
 import DocumentStudio from './components/document-studio/DocumentStudio';
+import { VendorManager } from './components/vendors/VendorManager';
+import { VendorProfile } from './components/vendors/VendorProfile';
 
 import { 
   QueryClient, 
@@ -56,6 +58,7 @@ const AppContent: React.FC = () => {
   const [selectedSaleId, setSelectedSaleId] = useState<number | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
   const [selectedInvestorId, setSelectedInvestorId] = useState<string | null>(null);
+  const [selectedVendorId, setSelectedVendorId] = useState<string | null>(null);
   const [docStudioInitialData, setDocStudioInitialData] = useState<any>(null);
 
   useEffect(() => {
@@ -164,6 +167,27 @@ const AppContent: React.FC = () => {
         return <CustomerProfile customerId={selectedCustomerId} onBack={() => setActiveTab('customers')} />;
       case 'payments':
         return <PaymentManager defaultSaleId={selectedSaleId} />;
+      case 'vendors':
+        return (
+          <VendorManager
+            onSelectVendor={(id) => {
+              setSelectedVendorId(id);
+              setActiveTab('vendor-profile');
+            }}
+          />
+        );
+      case 'vendor-profile':
+        if (!selectedVendorId) {
+          return (
+            <VendorManager
+              onSelectVendor={(id) => {
+                setSelectedVendorId(id);
+                setActiveTab('vendor-profile');
+              }}
+            />
+          );
+        }
+        return <VendorProfile vendorId={selectedVendorId} onBack={() => setActiveTab('vendors')} />;
       case 'liabilities':
         return <LiabilityManager />;
       case 'capital':

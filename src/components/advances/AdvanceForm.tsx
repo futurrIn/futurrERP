@@ -17,6 +17,8 @@ const AdvanceForm = ({ onBack }: { onBack: () => void }) => {
     queryKey: ['users'],
     queryFn: api.getAllUsers
   });
+  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.getSettings });
+  const bankAccounts = settings?.bank_accounts || [];
 
   const mutation = useMutation({
     mutationFn: (data: any) => api.createAdvance({
@@ -27,6 +29,7 @@ const AdvanceForm = ({ onBack }: { onBack: () => void }) => {
       project_id: data.project_id,
       payment_method: data.payment_method,
       transaction_id: data.transaction_id,
+      bank_account_id: data.bank_account_id || null,
       notes: data.notes,
       transfer_date: data.transfer_date
     }),
@@ -131,6 +134,20 @@ const AdvanceForm = ({ onBack }: { onBack: () => void }) => {
                 placeholder="UPI Ref No."
               />
             </div>
+            {bankAccounts.length > 0 && (
+              <div className="space-y-2 md:col-span-2">
+                <label className="text-sm font-bold text-slate-700">Paid From (Company Account)</label>
+                <select
+                  {...register('bank_account_id')}
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20 font-semibold"
+                >
+                  <option value="">Default Company Account</option>
+                  {bankAccounts.map((acc: any) => (
+                    <option key={acc.id} value={acc.id}>{acc.bankName} ({acc.label || acc.accountType || 'Bank'})</option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">

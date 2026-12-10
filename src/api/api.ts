@@ -42,6 +42,34 @@ const recalculateSaleStatus = async (saleId: number) => {
   await supabase.from('sales').update({ status }).eq('id', saleId);
 };
 
+const recalculateVendorBillStatus = async (billId: number) => {
+  const { data: bill } = await supabase
+    .from('vendor_bills')
+    .select('total_amount, status')
+    .eq('id', billId)
+    .single();
+  if (!bill || bill.status === 'Cancelled') return;
+
+  const { data: payments } = await supabase
+    .from('vendor_payments')
+    .select('amount')
+    .eq('bill_id', billId);
+
+  const totalPaid = (payments || []).reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+  const totalAmount = Number(bill.total_amount) || 0;
+  let status = 'Pending';
+  if (totalPaid >= totalAmount && totalAmount > 0) {
+    status = 'Paid';
+  } else if (totalPaid > 0) {
+    status = 'Partially Paid';
+  }
+
+  await supabase
+    .from('vendor_bills')
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq('id', billId);
+};
+
 export const api = {
   // --- Auth ---
   signIn: async ({ email, password }: any) => {
@@ -384,12 +412,23 @@ export const api = {
 
   createAdvance: async (advance: any) => {
     const { data: { user } } = await supabase.auth.getUser();
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('employee_advances')
       .insert([{ ...advance, created_by: user?.id }])
       .select()
       .single();
-    
+
+    if (error && 'bank_account_id' in advance) {
+      const { bank_account_id, ...fallbackAdvance } = advance;
+      const fb = await supabase
+        .from('employee_advances')
+        .insert([{ ...fallbackAdvance, created_by: user?.id }])
+        .select()
+        .single();
+      data = fb.data;
+      error = fb.error;
+    }
+
     if (error) throw error;
 
     await supabase.from('advance_transactions').insert([{
@@ -684,7 +723,7 @@ export const api = {
 
     if (error) {
       // Graceful fallback if migration columns haven't been pushed yet
-      const { payment_date, receipt_metadata, ...basePayload } = payload;
+      const { payment_date, receipt_metadata, bank_account_id, ...basePayload } = payload;
       const { data: fbData, error: fbError } = await supabase
         .from('payments')
         .insert([basePayload])
@@ -760,7 +799,7 @@ export const api = {
       .single();
 
     if (error) {
-      const { payment_date, receipt_metadata, ...baseData } = data;
+      const { payment_date, receipt_metadata, bank_account_id, ...baseData } = data;
       const { data: fbUpdated, error: fbError } = await supabase
         .from('payments')
         .update(baseData)
@@ -1053,11 +1092,23 @@ export const api = {
     const { data: { user } } = await supabase.auth.getUser();
     const { addLiability, due_date, ...capitalData } = investment;
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('capital_transactions')
       .insert([{ ...capitalData, created_by: user?.id }])
       .select('*, investors(*)')
       .single();
+
+    if (error && 'bank_account_id' in capitalData) {
+      const { bank_account_id, ...fallbackCapital } = capitalData;
+      const fb = await supabase
+        .from('capital_transactions')
+        .insert([{ ...fallbackCapital, created_by: user?.id }])
+        .select('*, investors(*)')
+        .single();
+      data = fb.data;
+      error = fb.error;
+    }
+
     if (error) throw error;
 
     // If it's a loan or requires repayment, create a liability
@@ -1093,6 +1144,180 @@ export const api = {
       .delete()
       .eq('id', id);
     if (error) throw error;
+    return { success: true };
+  },
+
+  // --- Company Vendors, Vendor Bills & Vendor Payments ---
+  uploadVendorBill: async (file: File) => {
+    const fileExt = file.name.split('.').pop();
+    const fileName = `vendor-bills/${Math.random().toString(36).substring(2)}-${Date.now()}.${fileExt}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('expense-attachments')
+      .upload(fileName, file);
+
+    if (uploadError) throw uploadError;
+
+    const { data } = supabase.storage
+      .from('expense-attachments')
+      .getPublicUrl(fileName);
+
+    return { url: data.publicUrl };
+  },
+
+  getVendors: async () => {
+    const { data, error } = await supabase
+      .from('vendors')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return data || [];
+  },
+
+  createVendor: async (vendor: any) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data, error } = await supabase
+      .from('vendors')
+      .insert([{ ...vendor, created_by: user?.id }])
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  },
+
+  updateVendor: async (id: string, updates: any) => {
+    const { id: _, created_at, created_by, ...data } = updates;
+    const { data: updated, error } = await supabase
+      .from('vendors')
+      .update(data)
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    return updated;
+  },
+
+  deleteVendor: async (id: string) => {
+    const { error } = await supabase
+      .from('vendors')
+      .delete()
+      .eq('id', id);
+    if (error) throw error;
+    return { success: true };
+  },
+
+  getVendorBills: async (vendorId?: string) => {
+    let query = supabase
+      .from('vendor_bills')
+      .select('*, vendors(*)')
+      .order('bill_date', { ascending: false });
+    if (vendorId) {
+      query = query.eq('vendor_id', vendorId);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    return data || [];
+  },
+
+  createVendorBill: async (bill: any) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data, error } = await supabase
+      .from('vendor_bills')
+      .insert([{ ...bill, created_by: user?.id }])
+      .select('*, vendors(*)')
+      .single();
+    if (error) throw error;
+    return data;
+  },
+
+  updateVendorBill: async (id: number, updates: any) => {
+    const { id: _, vendors, created_at, created_by, ...data } = updates;
+    const { data: updated, error } = await supabase
+      .from('vendor_bills')
+      .update({ ...data, updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .select('*, vendors(*)')
+      .single();
+    if (error) throw error;
+    if (updated?.status !== 'Cancelled') {
+      await recalculateVendorBillStatus(id);
+    }
+    return updated;
+  },
+
+  deleteVendorBill: async (id: number) => {
+    const { error } = await supabase
+      .from('vendor_bills')
+      .delete()
+      .eq('id', id);
+    if (error) throw error;
+    return { success: true };
+  },
+
+  getVendorPayments: async (vendorId?: string) => {
+    let query = supabase
+      .from('vendor_payments')
+      .select('*, vendors(*), vendor_bills(*)')
+      .order('payment_date', { ascending: false });
+    if (vendorId) {
+      query = query.eq('vendor_id', vendorId);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    return data || [];
+  },
+
+  createVendorPayment: async (payment: any) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const payload = {
+      ...payment,
+      bill_id: payment.bill_id || null,
+      payment_date: payment.payment_date || new Date().toISOString().split('T')[0],
+      created_by: user?.id
+    };
+    const { data, error } = await supabase
+      .from('vendor_payments')
+      .insert([payload])
+      .select('*, vendors(*), vendor_bills(*)')
+      .single();
+    if (error) throw error;
+    if (data.bill_id) {
+      await recalculateVendorBillStatus(data.bill_id);
+    }
+    return data;
+  },
+
+  updateVendorPayment: async (id: number, updates: any, previousBillId?: number | null) => {
+    const { id: _, vendors, vendor_bills, created_at, created_by, ...data } = updates;
+    const payload = {
+      ...data,
+      bill_id: data.bill_id || null
+    };
+    const { data: updated, error } = await supabase
+      .from('vendor_payments')
+      .update(payload)
+      .eq('id', id)
+      .select('*, vendors(*), vendor_bills(*)')
+      .single();
+    if (error) throw error;
+    if (previousBillId && previousBillId !== updated.bill_id) {
+      await recalculateVendorBillStatus(previousBillId);
+    }
+    if (updated.bill_id) {
+      await recalculateVendorBillStatus(updated.bill_id);
+    }
+    return updated;
+  },
+
+  deleteVendorPayment: async (id: number, billId?: number | null) => {
+    const { error } = await supabase
+      .from('vendor_payments')
+      .delete()
+      .eq('id', id);
+    if (error) throw error;
+    if (billId) {
+      await recalculateVendorBillStatus(billId);
+    }
     return { success: true };
   }
 };

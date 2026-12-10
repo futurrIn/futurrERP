@@ -14,7 +14,8 @@ import {
   Wallet,
   CreditCard,
   PiggyBank,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Building2
 } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -56,6 +57,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab }) =>
       { id: 'sales-history', label: 'Invoices & Sales', icon: History, group: 'Accounts' },
       { id: 'payments', label: 'Payments & Receipts', icon: Receipt, group: 'Accounts' },
       { id: 'customers', label: 'Customers', icon: Users, group: 'Accounts' },
+      { id: 'vendors', label: 'Vendors & Payouts', icon: Building2, group: 'Accounts' },
       { id: 'liabilities', label: 'Liabilities', icon: CreditCard, group: 'Accounts' },
       { id: 'capital', label: 'Capital & Lenders', icon: PiggyBank, group: 'Accounts' },
       { id: 'reports', label: 'Reports', icon: FilePlus, group: 'Accounts' },
@@ -74,6 +76,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeTab, setActiveTab }) =>
       { id: 'new-sale', label: 'New Sale', icon: PlusCircle },
       { id: 'sales-history', label: 'Invoices & Sales', icon: History },
       { id: 'customers', label: 'Customers', icon: Users },
+      { id: 'vendors', label: 'Vendors & Payouts', icon: Building2 },
       { id: 'payments', label: 'Payments & Receipts', icon: Receipt },
       { id: 'liabilities', label: 'Liabilities', icon: CreditCard },
       { id: 'capital', label: 'Capital & Lenders', icon: PiggyBank },

@@ -34,6 +34,8 @@ const Settings: React.FC = () => {
     accountHolder: 'Futurr Innovations and Research',
     upiId: '',
     label: '',
+    accountType: 'Bank',
+    openingBalance: 0,
     isDefault: false
   });
 
@@ -90,6 +92,8 @@ const Settings: React.FC = () => {
       accountHolder: settings?.companyName || 'Futurr Innovations and Research',
       upiId: '',
       label: '',
+      accountType: 'Bank',
+      openingBalance: 0,
       isDefault: bankAccounts.length === 0
     });
     setIsBankModalOpen(true);
@@ -97,7 +101,11 @@ const Settings: React.FC = () => {
 
   const handleOpenEditBank = (acc: BankAccount) => {
     setEditingBankId(acc.id);
-    setBankForm({ ...acc });
+    setBankForm({
+      ...acc,
+      accountType: acc.accountType || 'Bank',
+      openingBalance: Number(acc.openingBalance || 0)
+    });
     setIsBankModalOpen(true);
   };
 
@@ -577,7 +585,9 @@ const Settings: React.FC = () => {
                         </div>
                         <div>
                           <h4 className="font-bold text-sm text-slate-900">{acc.bankName}</h4>
-                          <span className="text-[10px] font-semibold text-slate-500">{acc.label || 'Business Account'}</span>
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            {acc.label || 'Business Account'} • {acc.accountType || 'Bank'}
+                          </span>
                         </div>
                       </div>
 
@@ -608,6 +618,10 @@ const Settings: React.FC = () => {
                       <div>
                         <span className="text-slate-400 font-sans text-[11px] font-medium mr-1.5">UPI:</span>
                         <span className="font-bold text-indigo-700">{acc.upiId || 'N/A'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 font-sans text-[11px] font-medium mr-1.5">Opening Bal:</span>
+                        <span className="font-bold text-emerald-700">₹{Number(acc.openingBalance || 0).toLocaleString('en-IN')}</span>
                       </div>
                     </div>
 
@@ -812,6 +826,30 @@ const Settings: React.FC = () => {
                     onChange={(e) => setBankForm(prev => ({ ...prev, accountHolder: e.target.value }))}
                     placeholder="e.g. Futurr Innovations and Research"
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:bg-white"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700">Account Type</label>
+                  <select
+                    value={bankForm.accountType || 'Bank'}
+                    onChange={(e) => setBankForm(prev => ({ ...prev, accountType: e.target.value as 'Bank' | 'Cash' }))}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:bg-white"
+                  >
+                    <option value="Bank">Company Bank Account</option>
+                    <option value="Cash">Cash Drawer / Petty Cash</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700">Opening Balance (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={bankForm.openingBalance ?? 0}
+                    onChange={(e) => setBankForm(prev => ({ ...prev, openingBalance: Number(e.target.value) || 0 }))}
+                    placeholder="0"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-emerald-700 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:bg-white"
                   />
                 </div>
 

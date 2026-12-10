@@ -353,6 +353,7 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
         amount: Number(formData.amount) || 0,
         payment_method: formData.payment_method,
         transaction_id: formData.transaction_id?.trim() || '',
+        bank_account_id: formData.bankAccountId || null,
         receipt_metadata
       };
 
@@ -457,7 +458,7 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
       amount: String(payment.amount ?? ''),
       payment_method: payment.payment_method || 'UPI',
       transaction_id: payment.transaction_id || '',
-      bankAccountId: meta.bankAccountId || bankAccounts.find((b: any) => b.isDefault)?.id || '',
+      bankAccountId: payment.bank_account_id || meta.bankAccountId || bankAccounts.find((b: any) => b.isDefault)?.id || '',
       customerName: meta.customerName || fullSale?.customers?.name || fullDoc.customerName || df.customerName || '',
       customerCompany: meta.customerCompany || fullSale?.customers?.company || fullDoc.customerCompany || df.customerCompany || '',
       customerAddress:
@@ -535,7 +536,7 @@ const PaymentManager: React.FC<PaymentManagerProps> = ({ defaultSaleId }) => {
       : 'Full Settlement';
 
     const chosenBank =
-      bankAccounts.find((b: any) => b.id === meta.bankAccountId) ||
+      bankAccounts.find((b: any) => b.id === (payment.bank_account_id || meta.bankAccountId)) ||
       bankAccounts.find((b: any) => b.isDefault) ||
       bankAccounts[0];
 

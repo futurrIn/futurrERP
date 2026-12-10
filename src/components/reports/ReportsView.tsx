@@ -8,19 +8,22 @@ import {
   getExpenseEffectiveDate,
   getLiabilityEffectiveDate,
   getPaymentEffectiveDate,
+  getVendorPaymentEffectiveDate,
   isLiabilityAlreadyInExpenses,
   isLoanRepaymentLiability,
   isUnconvertedQuotation
 } from '../../utils/accounting';
 
 const ReportsView = () => {
-  const [reportType, setReportType] = useState<'pnl' | 'sales' | 'payments' | 'expenses' | 'liabilities'>('pnl');
+  const [reportType, setReportType] = useState<'pnl' | 'sales' | 'payments' | 'expenses' | 'liabilities' | 'vendors'>('pnl');
   const [dateRange, setDateRange] = useState<'month' | 'all'>('month');
 
   const { data: sales = [] } = useQuery({ queryKey: ['sales'], queryFn: api.getSales });
   const { data: payments = [] } = useQuery({ queryKey: ['payments'], queryFn: () => api.getPayments() });
   const { data: teamExpenses = [] } = useQuery({ queryKey: ['team-expenses'], queryFn: api.getTeamExpenses });
   const { data: liabilities = [] } = useQuery({ queryKey: ['liabilities'], queryFn: api.getLiabilities });
+  const { data: vendorBills = [] } = useQuery({ queryKey: ['vendor-bills'], queryFn: () => api.getVendorBills() });
+  const { data: vendorPayments = [] } = useQuery({ queryKey: ['vendor-payments'], queryFn: () => api.getVendorPayments() });
 
   const now = new Date();
   const start = startOfMonth(now);
@@ -57,17 +60,32 @@ const ReportsView = () => {
     [filteredLiabilities]
   );
 
+  const filteredVendorPayments = useMemo(
+    () => vendorPayments.filter((vp: any) => inRange(getVendorPaymentEffectiveDate(vp))),
+    [vendorPayments, dateRange]
+  );
+
+  const filteredVendorBills = useMemo(
+    () => vendorBills.filter((b: any) => inRange(new Date(b.bill_date || b.created_at))),
+    [vendorBills, dateRange]
+  );
+
   const summary = useMemo(() => {
     const collectedRevenue = filteredPayments.reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
     const invoicedRevenue = filteredSales.reduce((s: number, sale: any) => s + (Number(sale.final_amount) || 0), 0);
     const outputGst = filteredSales.reduce((s: number, sale: any) => s + (Number(sale.tax) || 0), 0);
     const claimsExpense = filteredApprovedExpenses.reduce((s: number, e: any) => s + (Number(e.totalAmount) || 0), 0);
     const operatingBills = paidOperatingBills.reduce((s: number, l: any) => s + (Number(l.amount) || 0), 0);
-    const inputGst = filteredLiabilities
+    const vendorPayoutsExpense = filteredVendorPayments.reduce((s: number, vp: any) => s + (Number(vp.amount) || 0), 0);
+    const liabilityInputGst = filteredLiabilities
       .filter((l: any) => l.status === 'Paid')
       .reduce((s: number, l: any) => s + (Number(l.gst_amount) || 0), 0);
+    const vendorInputGst = filteredVendorBills
+      .filter((b: any) => b.status !== 'Cancelled')
+      .reduce((s: number, b: any) => s + (Number(b.gst_amount) || 0), 0);
+    const inputGst = liabilityInputGst + vendorInputGst;
 
-    const totalOperatingExpenses = claimsExpense + operatingBills;
+    const totalOperatingExpenses = claimsExpense + operatingBills + vendorPayoutsExpense;
     const netCashProfit = collectedRevenue - totalOperatingExpenses;
     const netGstPayable = Math.max(0, outputGst - inputGst);
 
@@ -77,12 +95,13 @@ const ReportsView = () => {
       outputGst,
       claimsExpense,
       operatingBills,
+      vendorPayoutsExpense,
       inputGst,
       totalOperatingExpenses,
       netCashProfit,
       netGstPayable
     };
-  }, [filteredPayments, filteredSales, filteredApprovedExpenses, paidOperatingBills, filteredLiabilities]);
+  }, [filteredPayments, filteredSales, filteredApprovedExpenses, paidOperatingBills, filteredLiabilities, filteredVendorPayments, filteredVendorBills]);
 
   const recordCount =
     reportType === 'sales'
@@ -90,10 +109,12 @@ const ReportsView = () => {
       : reportType === 'payments'
         ? filteredPayments.length
         : reportType === 'expenses'
-          ? filteredApprovedExpenses.length + paidOperatingBills.length
-          : reportType === 'liabilities'
-            ? filteredLiabilities.length
-            : 1;
+          ? filteredApprovedExpenses.length + paidOperatingBills.length + filteredVendorPayments.length
+          : reportType === 'vendors'
+            ? filteredVendorPayments.length
+            : reportType === 'liabilities'
+              ? filteredLiabilities.length
+              : 1;
 
   const handleExport = () => {
     const wb = XLSX.utils.book_new();
@@ -104,6 +125,7 @@ const ReportsView = () => {
         { LineItem: 'Invoiced Sales (Accrual, incl. GST)', Amount_INR: summary.invoicedRevenue },
         { LineItem: 'Output GST Collected / Billed', Amount_INR: summary.outputGst },
         { LineItem: 'Approved Employee Expense Claims', Amount_INR: summary.claimsExpense },
+        { LineItem: 'Company Vendor Payouts', Amount_INR: summary.vendorPayoutsExpense },
         { LineItem: 'Paid Operating Bills / Liabilities', Amount_INR: summary.operatingBills },
         { LineItem: 'Total Operating Expenses', Amount_INR: summary.totalOperatingExpenses },
         { LineItem: 'Net Operating Profit (Cash Basis)', Amount_INR: summary.netCashProfit },
@@ -150,7 +172,26 @@ const ReportsView = () => {
         Amount: l.amount,
         Status: l.status
       }));
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...claimRows, ...billRows]), 'Operating Expenses');
+      const vendorRows = filteredVendorPayments.map((vp: any) => ({
+        Source: 'Company Vendor Payout',
+        Date: format(getVendorPaymentEffectiveDate(vp), 'dd MMM yyyy'),
+        EmployeeOrVendor: vp.vendors?.name || 'Vendor',
+        Category: vp.vendors?.category || 'Vendor Payment',
+        Amount: vp.amount,
+        Status: 'Paid'
+      }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...claimRows, ...vendorRows, ...billRows]), 'Operating Expenses');
+    } else if (reportType === 'vendors') {
+      const vendorPayRows = filteredVendorPayments.map((vp: any) => ({
+        Date: format(getVendorPaymentEffectiveDate(vp), 'dd MMM yyyy'),
+        Vendor: vp.vendors?.name || '-',
+        Company: vp.vendors?.company || '-',
+        BillNo: vp.vendor_bills?.bill_number || 'Direct Payout',
+        Method: vp.payment_method || '-',
+        Reference: vp.transaction_id || '-',
+        Amount: vp.amount
+      }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(vendorPayRows), 'Vendor Payouts');
     } else {
       const rows = filteredLiabilities.map((l: any) => ({
         Title: l.title,
@@ -199,7 +240,8 @@ const ReportsView = () => {
           <option value="pnl">P&amp;L &amp; GST Summary</option>
           <option value="sales">Confirmed Sales &amp; Tax</option>
           <option value="payments">Payments &amp; Receipts</option>
-          <option value="expenses">Operating Expenses (Claims + Bills)</option>
+          <option value="expenses">Operating Expenses (Claims + Vendors + Bills)</option>
+          <option value="vendors">Company Vendor Payouts</option>
           <option value="liabilities">Liabilities &amp; Payables</option>
         </select>
         <select
@@ -229,7 +271,7 @@ const ReportsView = () => {
             </div>
             <div className="text-2xl font-black text-slate-800">₹{summary.totalOperatingExpenses.toLocaleString('en-IN')}</div>
             <p className="text-xs text-slate-500">
-              Claims: ₹{summary.claimsExpense.toLocaleString('en-IN')} • Bills: ₹{summary.operatingBills.toLocaleString('en-IN')}
+              Claims: ₹{summary.claimsExpense.toLocaleString('en-IN')} • Vendors: ₹{summary.vendorPayoutsExpense.toLocaleString('en-IN')} • Bills: ₹{summary.operatingBills.toLocaleString('en-IN')}
             </p>
           </div>
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-2">

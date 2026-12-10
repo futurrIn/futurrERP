@@ -27,6 +27,8 @@ const LiabilityManager = () => {
     queryKey: ['liabilities'],
     queryFn: api.getLiabilities
   });
+  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.getSettings });
+  const bankAccounts = settings?.bank_accounts || [];
 
   const { register, handleSubmit, reset, watch } = useForm({
     defaultValues: {
@@ -38,6 +40,7 @@ const LiabilityManager = () => {
       paid_date: format(new Date(), 'yyyy-MM-dd'),
       payment_method: 'Bank Transfer',
       transaction_id: '',
+      bank_account_id: '',
       vendor_name: '',
       bill_number: '',
       gst_amount: 0,
@@ -88,6 +91,7 @@ const LiabilityManager = () => {
       ...data,
       amount: Number(data.amount) || 0,
       gst_amount: Number(data.gst_amount) || 0,
+      bank_account_id: data.status === 'Paid' ? (data.bank_account_id || null) : null,
       paid_date: data.status === 'Paid' ? (data.paid_date || format(new Date(), 'yyyy-MM-dd')) : null
     });
   };
@@ -103,6 +107,7 @@ const LiabilityManager = () => {
       paid_date: item.paid_date || format(new Date(), 'yyyy-MM-dd'),
       payment_method: item.payment_method || 'Bank Transfer',
       transaction_id: item.transaction_id || '',
+      bank_account_id: item.bank_account_id || '',
       vendor_name: item.vendor_name || '',
       bill_number: item.bill_number || '',
       gst_amount: item.gst_amount || 0,
@@ -205,6 +210,17 @@ const LiabilityManager = () => {
                     <label className="text-sm font-bold text-slate-700">Paid Date</label>
                     <input type="date" {...register('paid_date')} className="w-full px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl outline-none" />
                   </div>
+                  {bankAccounts.length > 0 && (
+                    <div className="space-y-2">
+                      <label className="text-sm font-bold text-slate-700">Paid From (Company Account)</label>
+                      <select {...register('bank_account_id')} className="w-full px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl outline-none font-semibold">
+                        <option value="">Default Company Account</option>
+                        {bankAccounts.map((acc: any) => (
+                          <option key={acc.id} value={acc.id}>{acc.bankName} ({acc.label || acc.accountType || 'Bank'})</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div className="space-y-2">
                     <label className="text-sm font-bold text-slate-700">Payment Method</label>
                     <select {...register('payment_method')} className="w-full px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl outline-none">
