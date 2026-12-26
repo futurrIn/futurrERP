@@ -82,6 +82,9 @@ export function buildDocDataFromSale(
         ifsc: settings?.bank_ifsc || 'HDFC0001234',
         accountHolder: settings?.companyName || 'Futurr Innovations and Research',
         upiId: settings?.bank_upi || 'futurr@upi'
-      }
+      },
+    pdfPath: sale?.pdf_path ?? null,
+    pdfVersion: Number(sale?.pdf_version) || 0,
+    pdfGeneratedAt: sale?.pdf_generated_at ?? null
   };
 }

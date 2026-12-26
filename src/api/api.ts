@@ -659,6 +659,98 @@ export const api = {
     return { success: true };
   },
 
+  // --- Server-Side Quotation / Document PDFs ---
+  generateDocumentPdf: async (id: number) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) {
+      throw new Error('Please sign in to generate a PDF.');
+    }
+
+    const res = await fetch('/api/quotations/generate-pdf', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`
+      },
+      body: JSON.stringify({ id })
+    });
+
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(payload?.error || `Server PDF generation failed (HTTP ${res.status})`);
+    }
+    return payload as {
+      quotationId: number;
+      documentNumber: string;
+      pdfPath: string;
+      pdfVersion: number;
+      pdfGeneratedAt: string;
+      signedUrl: string;
+      expiresIn: number;
+      filename: string;
+    };
+  },
+
+  getDocumentPdfUrl: async (id: number, generateIfMissing = false) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) {
+      throw new Error('Please sign in to open this PDF.');
+    }
+
+    const params = new URLSearchParams({
+      id: String(id),
+      ...(generateIfMissing ? { generateIfMissing: 'true' } : {})
+    });
+
+    const res = await fetch(`/api/quotations/pdf-url?${params.toString()}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${session.access_token}`
+      }
+    });
+
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(payload?.error || `Could not get signed PDF link (HTTP ${res.status})`);
+    }
+    return payload as {
+      quotationId: number;
+      documentNumber: string;
+      pdfPath: string;
+      pdfVersion: number;
+      pdfGeneratedAt: string;
+      signedUrl: string;
+      expiresIn: number;
+      filename: string;
+    };
+  },
+
+  renderDraftPdfPreview: async (docData: any) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) {
+      throw new Error('Please sign in to export a PDF.');
+    }
+
+    const { logoUrl, signatureDataUrl, ...safeDoc } = docData || {};
+    const res = await fetch('/api/quotations/render-preview', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`
+      },
+      body: JSON.stringify(safeDoc)
+    });
+
+    if (!res.ok) {
+      const payload = await res.json().catch(() => ({}));
+      throw new Error(payload?.error || `Server PDF preview failed (HTTP ${res.status})`);
+    }
+
+    const blob = await res.blob();
+    const filename = `${(docData?.documentNumber || 'document').replace(/[^A-Za-z0-9_-]+/g, '-')}.pdf`;
+    return { blob, filename };
+  },
+
   // --- Document Numbering ---
   getNextDocumentNumber: async (mode: 'quotation' | 'invoice' | 'receipt') => {
     try {

@@ -21,7 +21,9 @@ import {
   FolderArchive,
   Edit3,
   Copy,
-  PlusCircle
+  PlusCircle,
+  AlertTriangle,
+  RefreshCw
 } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
@@ -30,7 +32,7 @@ import { DocumentData, DocumentMode, LineItem, BankAccount } from './types';
 import DocumentControls from './DocumentControls';
 import DocumentA4Preview from './DocumentA4Preview';
 import PastDocumentsModal from './PastDocumentsModal';
-import { exportA4PDF, triggerA4Print } from './utils/pdfExport';
+import { triggerA4Print } from './utils/pdfExport';
 import { calculateDocumentTotals, formatINR } from './utils/calculations';
 import { paginateDocumentItems } from './utils/pagination';
 
@@ -47,8 +49,38 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   const [viewMode, setViewMode] = useState<'split' | 'a4'>('split');
   const [mobileTab, setMobileTab] = useState<'editor' | 'preview'>('editor');
   const [isExporting, setIsExporting] = useState(false);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [lastSavedFingerprint, setLastSavedFingerprint] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(0.85);
   const previewStageRef = useRef<HTMLDivElement>(null);
+
+  const getDocFingerprint = (d: DocumentData) =>
+    JSON.stringify({
+      mode: d.mode,
+      documentNumber: d.documentNumber,
+      issueDate: d.issueDate,
+      dueDate: d.dueDate,
+      customerId: d.customerId,
+      customerName: d.customerName,
+      customerCompany: d.customerCompany,
+      customerAddress: d.customerAddress,
+      customerEmail: d.customerEmail,
+      customerPhone: d.customerPhone,
+      customerGst: d.customerGst,
+      venue: d.venue,
+      bookingRef: d.bookingRef,
+      items: d.items,
+      transportCharges: d.transportCharges,
+      discount: d.discount,
+      gstType: d.gstType,
+      gstRate: d.gstRate,
+      companyAddress: d.companyAddress,
+      signatoryName: d.signatoryName,
+      signatoryDesignation: d.signatoryDesignation,
+      termsAndConditions: d.termsAndConditions,
+      bankDetails: d.bankDetails
+    });
 
   // Load existing customers and CRM leads for auto-population
   const { data: customers = [] } = useQuery({
@@ -153,6 +185,8 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   useEffect(() => {
     if (initialData) {
       setDocData(initialData);
+      setPdfError(null);
+      setLastSavedFingerprint(initialData.id ? getDocFingerprint(initialData) : null);
       try {
         localStorage.setItem('futurr_doc_studio_draft', JSON.stringify(initialData));
       } catch (e) {}
@@ -393,6 +427,8 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     };
 
     setDocData(resetData);
+    setPdfError(null);
+    setLastSavedFingerprint(null);
     try {
       localStorage.setItem('futurr_doc_studio_draft', JSON.stringify(resetData));
     } catch (e) {}
@@ -401,18 +437,96 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
 
   // Load a past document into the studio for editing
   const handleLoadPastDocument = (loadedData: DocumentData, saleId: number) => {
-    setDocData({
+    const hydrated = {
       ...loadedData,
       id: saleId
-    });
+    };
+    setDocData(hydrated);
+    setPdfError(null);
+    setLastSavedFingerprint(getDocFingerprint(hydrated));
     toast.success(`Loaded document #${loadedData.documentNumber} for editing!`);
   };
 
-  // PDF Export
+  // Trigger download from a signed URL or Blob
+  const triggerDownload = (url: string, filename: string, revokeAfter = false) => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener noreferrer';
+    if (!revokeAfter) {
+      a.target = '_blank';
+    }
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    if (revokeAfter) {
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+  };
+
+  // Retry server-side PDF generation for an already-saved record
+  const handleRetryPdf = async (recordId?: number) => {
+    const targetId = recordId || docData.id;
+    if (!targetId) return;
+
+    setIsGeneratingPdf(true);
+    const toastId = toast.loading('Generating server PDF...');
+    try {
+      const pdfResult = await api.generateDocumentPdf(targetId);
+      setDocData(prev => ({
+        ...prev,
+        id: targetId,
+        pdfPath: pdfResult.pdfPath,
+        pdfVersion: pdfResult.pdfVersion,
+        pdfGeneratedAt: pdfResult.pdfGeneratedAt
+      }));
+      setPdfError(null);
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
+      toast.success(`Server PDF v${pdfResult.pdfVersion} generated and stored!`, { id: toastId });
+    } catch (err: any) {
+      const msg = err?.message || 'Unknown PDF generation error';
+      setPdfError(msg);
+      toast.error(`PDF failed (record is saved): ${msg}`, { id: toastId, duration: 6000 });
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
+  // Export PDF using the server-side PDF engine (signed URL for saved docs, server render for unsaved/dirty drafts)
   const handleExportPDF = async () => {
     setIsExporting(true);
+    const toastId = toast.loading('Preparing server-generated A4 PDF...');
     try {
-      await exportA4PDF('document-a4-sheet', `${docData.documentNumber}`);
+      const isCleanSavedDoc = Boolean(
+        docData.id && lastSavedFingerprint && getDocFingerprint(docData) === lastSavedFingerprint
+      );
+
+      if (isCleanSavedDoc && docData.id) {
+        const result = await api.getDocumentPdfUrl(docData.id, true);
+        setDocData(prev => ({
+          ...prev,
+          pdfPath: result.pdfPath,
+          pdfVersion: result.pdfVersion,
+          pdfGeneratedAt: result.pdfGeneratedAt
+        }));
+        setPdfError(null);
+        triggerDownload(result.signedUrl, result.filename, false);
+        toast.success(`PDF v${result.pdfVersion} ready (10-min signed link)!`, { id: toastId });
+      } else {
+        const { blob, filename } = await api.renderDraftPdfPreview(docData);
+        const objectUrl = URL.createObjectURL(blob);
+        triggerDownload(objectUrl, filename, true);
+        toast.success(
+          docData.id
+            ? 'Exported preview PDF with unsaved edits (Save Record to store new version).'
+            : 'Exported draft PDF from server!',
+          { id: toastId }
+        );
+      }
+    } catch (err: any) {
+      console.error('Server PDF Export Error:', err);
+      toast.error('Failed to export PDF: ' + (err?.message || 'Unknown error'), { id: toastId });
     } finally {
       setIsExporting(false);
     }
@@ -472,26 +586,64 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         payload.status = 'Pending';
       }
 
+      const wasUpdate = Boolean(docData.id);
       let savedRecord: any;
       if (docData.id) {
         savedRecord = await api.updateSale(docData.id, payload);
       } else {
         savedRecord = await api.createSale(payload);
-        if (savedRecord?.id) {
-          setDocData(prev => ({ ...prev, id: savedRecord.id }));
-        }
       }
 
-      return savedRecord;
+      const savedSnapshot = getDocFingerprint(docData);
+      setDocData(prev => ({ ...prev, id: savedRecord.id }));
+      setLastSavedFingerprint(savedSnapshot);
+
+      // Generate a new versioned PDF on the server. If it fails, still keep the saved quotation!
+      let pdfResult: {
+        pdfPath: string;
+        pdfVersion: number;
+        pdfGeneratedAt: string;
+      } | null = null;
+      let pdfFailureMessage: string | null = null;
+
+      setIsGeneratingPdf(true);
+      try {
+        const res = await api.generateDocumentPdf(savedRecord.id);
+        pdfResult = {
+          pdfPath: res.pdfPath,
+          pdfVersion: res.pdfVersion,
+          pdfGeneratedAt: res.pdfGeneratedAt
+        };
+        setDocData(prev => ({
+          ...prev,
+          id: savedRecord.id,
+          ...pdfResult
+        }));
+        setPdfError(null);
+      } catch (pdfErr: any) {
+        pdfFailureMessage = pdfErr?.message || 'Unknown PDF generation error';
+        setPdfError(pdfFailureMessage);
+      } finally {
+        setIsGeneratingPdf(false);
+      }
+
+      return { savedRecord, wasUpdate, pdfResult, pdfFailureMessage };
     },
-    onSuccess: () => {
+    onSuccess: ({ wasUpdate, pdfResult, pdfFailureMessage }) => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
       queryClient.invalidateQueries({ queryKey: ['payments'] });
-      if (docData.id) {
-        toast.success(`Document #${docData.documentNumber} updated successfully!`);
+
+      const actionLabel = wasUpdate ? 'updated' : 'saved';
+      if (pdfResult) {
+        toast.success(
+          `Document #${docData.documentNumber} ${actionLabel} & PDF v${pdfResult.pdfVersion} generated!`
+        );
       } else {
-        toast.success(`${docData.mode.toUpperCase()} #${docData.documentNumber} saved to ERP records!`);
+        toast.error(
+          `Document #${docData.documentNumber} was ${actionLabel}, but PDF generation failed: ${pdfFailureMessage}. You can retry below.`,
+          { duration: 7000 }
+        );
       }
     },
     onError: (err: any) => {
@@ -701,13 +853,30 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                 <span className="text-[11px] text-amber-700 font-medium">
                   (ERP Record #{docData.id})
                 </span>
+                {docData.pdfVersion && docData.pdfVersion > 0 ? (
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    PDF v{docData.pdfVersion}
+                  </span>
+                ) : null}
               </div>
               <p className="text-[11px] text-amber-700/90 font-medium">
-                Edits will update this database record, or you can duplicate it as a new copy.
+                Edits will update this database record and generate a new PDF version, or you can duplicate it as a new copy.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+          <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+            {docData.pdfPath && (
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={handleExportPDF}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50"
+                title="Download stored server PDF via 10-minute signed link"
+              >
+                <Download size={13} />
+                <span>PDF v{docData.pdfVersion || 1}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={async () => {
@@ -720,11 +889,16 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                 setDocData(prev => ({
                   ...prev,
                   id: undefined,
+                  pdfPath: null,
+                  pdfVersion: 0,
+                  pdfGeneratedAt: null,
                   isPaymentReceiptView: false,
                   paymentSummary: undefined,
                   mode: safeMode,
                   documentNumber: newDocNum
                 }));
+                setPdfError(null);
+                setLastSavedFingerprint(null);
                 toast.success(`Duplicated as new document #${newDocNum}`);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold transition-all shadow-xs"
@@ -741,6 +915,32 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
               <span>New Blank</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Server PDF Generation Failure Banner with Retry */}
+      {pdfError && docData.id && (
+        <div className="bg-rose-50 border border-rose-300 text-rose-900 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+              <AlertTriangle size={16} />
+            </div>
+            <div>
+              <div className="text-xs font-black uppercase tracking-wider text-rose-800">
+                Document Saved — Server PDF Failed
+              </div>
+              <p className="text-xs text-rose-700 mt-0.5">{pdfError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isGeneratingPdf}
+            onClick={() => handleRetryPdf(docData.id)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50 shrink-0"
+          >
+            <RefreshCw size={13} className={isGeneratingPdf ? 'animate-spin' : ''} />
+            <span>{isGeneratingPdf ? 'Retrying...' : 'Retry PDF'}</span>
+          </button>
         </div>
       )}
 

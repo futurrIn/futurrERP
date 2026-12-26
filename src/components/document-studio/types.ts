@@ -85,4 +85,9 @@ export interface DocumentData {
   // Terms & Bank Details
   termsAndConditions: string;
   bankDetails: BankDetails;
+
+  // Server-generated PDF metadata (private 'documents' bucket)
+  pdfPath?: string | null;
+  pdfVersion?: number;
+  pdfGeneratedAt?: string | null;
 }
