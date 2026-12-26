@@ -8,6 +8,7 @@ import NewSale from './NewSale';
 import { isUnconvertedQuotation } from '../../utils/accounting';
 import { buildDocDataFromSale } from '../document-studio/utils/docBuilder';
 import { DocumentData } from '../document-studio/types';
+import { resolveSaleCustomerCompany, resolveSaleCustomerName } from '../../../shared/quotation';
 
 interface SalesHistoryProps {
   onNavigateToPayments: (saleId: number) => void;
@@ -50,11 +51,14 @@ const SalesHistory: React.FC<SalesHistoryProps> = ({ onNavigateToPayments, onEdi
     return sales.filter((s: any) => {
       if (isUnconvertedQuotation(s)) return false;
       if (!q) return true;
+      const custName = resolveSaleCustomerName(s).toLowerCase();
+      const custCompany = resolveSaleCustomerCompany(s).toLowerCase();
       return (
-        s.customers?.name?.toLowerCase().includes(q) ||
-        s.customers?.company?.toLowerCase().includes(q) ||
+        custName.includes(q) ||
+        custCompany.includes(q) ||
         s.service_product?.toLowerCase().includes(q) ||
         s.project_name?.toLowerCase().includes(q) ||
+        s.df_doc_number?.toLowerCase().includes(q) ||
         s.category?.toLowerCase().includes(q)
       );
     });
@@ -167,8 +171,8 @@ const SalesHistory: React.FC<SalesHistoryProps> = ({ onNavigateToPayments, onEdi
                         )}
                       </td>
                       <td className="p-4">
-                        <div className="font-bold text-slate-800">{sale.customers?.name || 'Direct Client'}</div>
-                        <div className="text-xs text-slate-500">{sale.customers?.company}</div>
+                        <div className="font-bold text-slate-800">{resolveSaleCustomerName(sale) || 'Direct Client'}</div>
+                        <div className="text-xs text-slate-500">{resolveSaleCustomerCompany(sale)}</div>
                       </td>
                       <td className="p-4">
                         <div className="text-sm font-bold text-slate-700">{sale.service_product}</div>

@@ -599,9 +599,21 @@ export const api = {
   getSales: async () => {
     const { data, error } = await supabase
       .from('sales')
-      .select('id, customer_id, category, service_product, project_name, assigned_to, description, amount, discount, tax, final_amount, status, created_by, created_at, updated_at, customers(id, name, company, phone, email, gst, customer_type, dynamic_fields)')
+      .select(
+        'id, customer_id, category, service_product, project_name, assigned_to, description, amount, discount, tax, final_amount, status, created_by, created_at, updated_at, pdf_path, pdf_version, pdf_generated_at, df_customer_name:dynamic_fields->>customerName, df_customer_company:dynamic_fields->>customerCompany, df_mode:dynamic_fields->>mode, df_doc_number:dynamic_fields->>documentNumber, df_full_customer_name:dynamic_fields->fullDocData->>customerName, df_full_customer_company:dynamic_fields->fullDocData->>customerCompany, customers(id, name, company, phone, email, gst, customer_type, dynamic_fields)'
+      )
       .order('created_at', { ascending: false });
-    if (error) throw error;
+    if (error) {
+      // Fallback if Stage 1 PDF columns haven't been migrated yet (still fetches customer name fields)
+      const { data: fbData, error: fbError } = await supabase
+        .from('sales')
+        .select(
+          'id, customer_id, category, service_product, project_name, assigned_to, description, amount, discount, tax, final_amount, status, created_by, created_at, updated_at, df_customer_name:dynamic_fields->>customerName, df_customer_company:dynamic_fields->>customerCompany, df_mode:dynamic_fields->>mode, df_doc_number:dynamic_fields->>documentNumber, df_full_customer_name:dynamic_fields->fullDocData->>customerName, df_full_customer_company:dynamic_fields->fullDocData->>customerCompany, customers(id, name, company, phone, email, gst, customer_type, dynamic_fields)'
+        )
+        .order('created_at', { ascending: false });
+      if (fbError) throw fbError;
+      return fbData || [];
+    }
     return data || [];
   },
 
@@ -751,38 +763,15 @@ export const api = {
     return { blob, filename };
   },
 
-  // --- Document Numbering ---
+  // --- Document Numbering (strictly database sequence; no random/client fallback) ---
   getNextDocumentNumber: async (mode: 'quotation' | 'invoice' | 'receipt') => {
-    try {
-      const { data, error } = await supabase.rpc('next_document_number', { p_mode: mode });
-      if (!error && data) return data as string;
-    } catch {
-      // Fall back to scanning existing numbers if RPC isn't deployed yet
+    const { data, error } = await supabase.rpc('next_document_number', { p_mode: mode });
+    if (error || !data) {
+      throw new Error(
+        `Could not allocate sequential ${mode} number from database: ${error?.message || 'RPC returned empty value'}. Ensure the Stage 2 numbering migration has been applied.`
+      );
     }
-
-    const prefix = mode === 'quotation' ? 'QUO-FUT' : mode === 'receipt' ? 'REC-FUT' : 'INV-FUT';
-    let maxNum = 100;
-
-    const [{ data: salesData }, { data: paymentsData }] = await Promise.all([
-      supabase.from('sales').select('project_name, dynamic_fields'),
-      supabase.from('payments').select('receipt_number')
-    ]);
-
-    const extractNum = (str?: string | null) => {
-      if (!str || !str.startsWith(prefix)) return 0;
-      const tail = str.slice(prefix.length).replace(/^-/, '');
-      const parsed = parseInt(tail, 10);
-      return Number.isFinite(parsed) ? parsed : 0;
-    };
-
-    (salesData || []).forEach((s: any) => {
-      maxNum = Math.max(maxNum, extractNum(s.project_name), extractNum(s.dynamic_fields?.documentNumber));
-    });
-    (paymentsData || []).forEach((p: any) => {
-      maxNum = Math.max(maxNum, extractNum(p.receipt_number));
-    });
-
-    return `${prefix}-${String(maxNum + 1).padStart(4, '0')}`;
+    return data as string;
   },
 
   // --- Payments ---

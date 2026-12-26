@@ -1,6 +1,12 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { z } from 'zod';
-import { normalizeGstType, normalizeLineItems, sanitizePathSegment } from '../../shared/quotation';
+import {
+  normalizeCompanyAddress,
+  normalizeCompanyName,
+  normalizeGstType,
+  normalizeLineItems,
+  sanitizePathSegment
+} from '../../shared/quotation';
 import { generateDocumentPdfBuffer } from '../_lib/pdfGenerator';
 import { HttpError, requireAuthorizedUser } from '../_lib/supabaseAdmin';
 
@@ -93,12 +99,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       gstType: normalizeGstType(d.gstType),
       gstRate: d.gstRate,
       logoUrl: settings?.logo || '/logo.svg',
-      companyName: settings?.companyName || d.companyName || 'Futurr Innovations and Research',
+      companyName: normalizeCompanyName(settings?.companyName || d.companyName),
       companyTagline: settings?.tagline || d.companyTagline,
-      companyAddress: d.companyAddress || settings?.companyAddress || '',
+      companyAddress: normalizeCompanyAddress(d.companyAddress || settings?.companyAddress),
       signatoryName: d.signatoryName || 'Authorized Signatory',
       signatoryDesignation:
-        d.signatoryDesignation || `Authorized Signatory, ${settings?.companyName || 'Futurr Innovations and Research'}`,
+        d.signatoryDesignation || `Authorized Signatory, ${normalizeCompanyName(settings?.companyName)}`,
       signatureDataUrl: settings?.signature,
       termsAndConditions: d.termsAndConditions,
       bankDetails: {

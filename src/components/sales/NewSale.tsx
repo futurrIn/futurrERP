@@ -20,6 +20,7 @@ import { isUnconvertedQuotation } from '../../utils/accounting';
 import { calculateDocumentTotals } from '../document-studio/utils/calculations';
 import BulkPasteItemsModal from '../document-studio/BulkPasteItemsModal';
 import { LineItem } from '../document-studio/types';
+import { resolveSaleCustomerName } from '../../../shared/quotation';
 
 const CATEGORIES = [
   'Product Sales',
@@ -443,7 +444,7 @@ const NewSale: React.FC<NewSaleProps> = ({ onComplete, editData, onCancel }) => 
               <option value="">-- Start Fresh (Or Choose a Quotation to Auto-Fill Items &amp; Details) --</option>
               {quotations.map((q: any) => (
                 <option key={q.id} value={q.id}>
-                  [{q.project_name || `QUO-${q.id}`}] {q.customers?.name || 'Client'} — {q.service_product} (₹{(q.final_amount || 0).toLocaleString('en-IN')})
+                  [{q.project_name || `QUO-${q.id}`}] {resolveSaleCustomerName(q) || 'Client'} — {q.service_product} (₹{(q.final_amount || 0).toLocaleString('en-IN')})
                 </option>
               ))}
             </select>

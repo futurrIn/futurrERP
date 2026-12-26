@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import {
   calculateTotals,
   formatINR,
+  normalizeCompanyAddress,
+  normalizeCompanyName,
   normalizeGstType,
   normalizeLineItems,
   type BankDetails,
@@ -174,26 +176,6 @@ function drawPinIcon(doc: PDFKit.PDFDocument, x: number, y: number, size: number
   doc.restore();
 }
 
-function drawShieldCheckIcon(doc: PDFKit.PDFDocument, x: number, y: number, size: number, color: string) {
-  doc.save();
-  doc.lineWidth(0.9).strokeColor(color);
-  doc
-    .moveTo(x + size * 0.5, y)
-    .lineTo(x + size * 0.9, y + size * 0.16)
-    .lineTo(x + size * 0.88, y + size * 0.56)
-    .quadraticCurveTo(x + size * 0.72, y + size * 0.86, x + size * 0.5, y + size)
-    .quadraticCurveTo(x + size * 0.28, y + size * 0.86, x + size * 0.12, y + size * 0.56)
-    .lineTo(x + size * 0.1, y + size * 0.16)
-    .closePath()
-    .stroke();
-  doc
-    .moveTo(x + size * 0.3, y + size * 0.52)
-    .lineTo(x + size * 0.45, y + size * 0.67)
-    .lineTo(x + size * 0.72, y + size * 0.36)
-    .stroke();
-  doc.restore();
-}
-
 function drawBannerGradient(doc: PDFKit.PDFDocument, height: number) {
   const grad = doc.linearGradient(0, 0, A4_W, height);
   grad.stop(0, COLORS.bannerStart);
@@ -226,11 +208,11 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
 
   const badge = getModeBadge(input.mode);
   const pages = paginateDocumentItems(normalizedItems);
-  const companyName = input.companyName || 'Futurr Innovations and Research';
+  const companyName = normalizeCompanyName(input.companyName);
   const companyTagline =
     input.companyTagline ||
     'Advanced Humanoid & Quadruped Robotics, High-Tech Stage Deployments & Automation';
-  const companyAddress = input.companyAddress || '';
+  const companyAddress = normalizeCompanyAddress(input.companyAddress);
   const signatoryName = input.signatoryName || 'Authorized Signatory';
   const signatoryDesignation =
     input.signatoryDesignation || `Authorized Signatory, ${companyName}`;
@@ -363,7 +345,7 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
       ry += badgeH + pt(8);
 
       doc.font('Sans-Bold').fontSize(pt(17.5)).fillColor(COLORS.white);
-      doc.text(input.documentNumber || 'QUO-FUT-001', rightX, ry, {
+      doc.text(input.documentNumber || 'Auto-assigned on save', rightX, ry, {
         width: rightW,
         align: 'right'
       });
@@ -386,7 +368,7 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
       const metaRightX = PAD_X + metaLeftW + metaGap;
       const metaRightW = CONTENT_W - metaLeftW - metaGap;
 
-      const displayName = input.customerName || 'Contact not recorded';
+      const displayName = input.customerName || 'Client not specified';
       const displayAddress = input.customerAddress || input.venue || '';
 
       doc.font('Sans-Bold').fontSize(pt(14));
@@ -812,25 +794,14 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
     const sigX = A4_W - PAD_X - sigW;
 
     if (page.isLastPage) {
-      const sigH = pt(86);
-      const sigY = footerY + pt(10);
+      const sigH = pt(76);
+      const sigY = footerY + pt(15);
       doc.roundedRect(sigX, sigY, sigW, sigH, pt(10)).fill(COLORS.sigBg);
-      doc.save();
-      doc.roundedRect(sigX, sigY, sigW, sigH, pt(10)).dash(3, { space: 2.5 }).lineWidth(0.8).stroke(COLORS.sigBorder);
-      doc.undash();
-      doc.restore();
-
-      // Label (matches current A4 design in Stage 1; removed in Stage 2)
-      doc.font('Sans-Bold').fontSize(pt(7.2)).fillColor(COLORS.purpleIcon);
-      const slotText = 'DIGITAL SIGNATURE SLOT';
-      const slotW = doc.widthOfString(slotText, { characterSpacing: 0.7 });
-      const slotStartX = sigX + (sigW - (slotW + pt(12))) / 2;
-      drawShieldCheckIcon(doc, slotStartX, sigY + pt(7), pt(8.5), COLORS.purpleIcon);
-      doc.text(slotText, slotStartX + pt(12), sigY + pt(6.5), { characterSpacing: 0.7 });
+      doc.roundedRect(sigX, sigY, sigW, sigH, pt(10)).lineWidth(0.75).stroke(COLORS.sigDivider);
 
       // Signature image or text fallback
-      const sigImgY = sigY + pt(19);
-      const sigImgH = pt(30);
+      const sigImgY = sigY + pt(8);
+      const sigImgH = pt(32);
       if (signatureBuffer) {
         try {
           doc.image(signatureBuffer, sigX + pt(28), sigImgY, {
@@ -847,22 +818,15 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
         doc.text(signatoryName, sigX + pt(10), sigImgY + pt(8), { width: sigW - pt(20), align: 'center' });
       }
 
-      // Signatory divider & info
-      const divY = sigY + pt(52);
+      // Signatory divider & info (no slot label or electronic stamp line)
+      const divY = sigY + pt(44);
       doc.rect(sigX + pt(12), divY, sigW - pt(24), 0.75).fill(COLORS.sigDivider);
 
       doc.font('Sans-Bold').fontSize(pt(9.5)).fillColor(COLORS.slate900);
-      doc.text(signatoryName, sigX + pt(10), divY + pt(3), { width: sigW - pt(20), align: 'center', ellipsis: true, lineBreak: false });
+      doc.text(signatoryName, sigX + pt(10), divY + pt(4), { width: sigW - pt(20), align: 'center', ellipsis: true, lineBreak: false });
 
       doc.font('Sans').fontSize(pt(7.8)).fillColor(COLORS.slate500);
-      doc.text(signatoryDesignation, sigX + pt(10), divY + pt(15), { width: sigW - pt(20), align: 'center', ellipsis: true, lineBreak: false });
-
-      doc.font('Mono').fontSize(pt(6.2)).fillColor(COLORS.slate400);
-      doc.text('ISO-256-M SHA1-PAD ELECTRONIC STAMP', sigX + pt(10), divY + pt(25), {
-        width: sigW - pt(20),
-        align: 'center',
-        characterSpacing: 0.35
-      });
+      doc.text(signatoryDesignation, sigX + pt(10), divY + pt(16), { width: sigW - pt(20), align: 'center', ellipsis: true, lineBreak: false });
     } else {
       const boxH = pt(56);
       const boxY = footerY + pt(11);

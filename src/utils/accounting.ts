@@ -20,6 +20,7 @@ export function isUnconvertedQuotation(sale: any): boolean {
   if (sale.status !== 'Pending') return false;
   return (
     sale.dynamic_fields?.mode === 'quotation' ||
+    sale.df_mode === 'quotation' ||
     sale.category === 'Quotation / Proposal' ||
     String(sale.project_name || '').startsWith('QUO-')
   );

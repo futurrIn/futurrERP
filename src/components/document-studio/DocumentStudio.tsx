@@ -35,6 +35,15 @@ import PastDocumentsModal from './PastDocumentsModal';
 import { triggerA4Print } from './utils/pdfExport';
 import { calculateDocumentTotals, formatINR } from './utils/calculations';
 import { paginateDocumentItems } from './utils/pagination';
+import {
+  CANONICAL_COMPANY_NAME,
+  DEFAULT_COMPANY_ADDRESS,
+  normalizeCompanyAddress,
+  normalizeCompanyName
+} from '../../../shared/quotation';
+
+const DRAFT_STORAGE_KEY = 'futurr_doc_studio_draft_v2';
+const LEGACY_DRAFT_KEY = 'futurr_doc_studio_draft';
 
 interface DocumentStudioProps {
   initialData?: DocumentData | null;
@@ -98,65 +107,49 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     queryFn: api.getSettings
   });
 
-  // Base template configuration
+  // Base empty template configuration (no sample items, no random numbers)
   const getInitialDocData = (): DocumentData => ({
     mode: 'quotation',
-    documentNumber: `QUO-FUT-${Math.floor(100 + Math.random() * 900)}`,
+    documentNumber: '',
     issueDate: new Date().toISOString().split('T')[0],
     dueDate: new Date(Date.now() + 21 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     customerId: null,
-    customerName: 'Contact not recorded',
-    customerCompany: 'Advanced Robotics Division',
+    customerName: '',
+    customerCompany: '',
     customerAddress: '',
     customerEmail: '',
     customerPhone: '',
     customerGst: '',
     venue: '',
-    bookingRef: `FUT-${Math.floor(100 + Math.random() * 900)}`,
-    items: [
-      {
-        id: 'init_1',
-        name: 'Unitree G1 Humanoid Robot (Rental / Day)',
-        category: 'Robot Rental',
-        quantity: 1,
-        rate: 90000,
-        amount: 90000
-      },
-      {
-        id: 'init_2',
-        name: 'Transformers Bumblebee Suit (Rental / Day)',
-        category: 'Costume / Act',
-        quantity: 1,
-        rate: 28000,
-        amount: 28000
-      }
-    ],
-    transportCharges: 35000,
+    bookingRef: '',
+    items: [],
+    transportCharges: 0,
     discount: 0,
     gstType: 'exempt',
     gstRate: 18,
     logoUrl: '/logo.svg',
-    companyName: 'Futurr Innovations and Research',
+    companyName: CANONICAL_COMPANY_NAME,
     companyTagline: 'Advanced Humanoid & Quadruped Robotics, High-Tech Stage Deployments & Automation',
-    companyAddress: 'first floor Ak building, oppsosite KSRTC, Mannarcad Road, Perinthalmanna, Malappuram, Kerala-679322',
+    companyAddress: DEFAULT_COMPANY_ADDRESS,
     brandPreset: 'Neo-Core',
     badgeBg: 'dark',
     signatoryName: 'Albin - Operations Lead',
-    signatoryDesignation: 'Authorized Signatory, Futurr Innovations and Research',
+    signatoryDesignation: `Authorized Signatory, ${CANONICAL_COMPANY_NAME}`,
     termsAndConditions: 'Bank transfer / NEFT / UPI settlement prior to dispatch. All bookings subject to operator safety clearance and technical verification.',
     bankDetails: {
       bankName: 'HDFC Bank Ltd',
       accountNumber: '50200088921044',
       ifsc: 'HDFC0001234',
-      accountHolder: 'Futurr Innovations and Research',
+      accountHolder: CANONICAL_COMPANY_NAME,
       upiId: 'futurr@upi'
     }
   });
 
-  // Persistent document state: Recover from localStorage draft or fallback (sanitizing legacy receipt drafts)
+  // Persistent document state: Recover from v2 localStorage draft (drops legacy draft with sample items/random #)
   const [docData, setDocData] = useState<DocumentData>(() => {
     try {
-      const savedDraft = localStorage.getItem('futurr_doc_studio_draft');
+      localStorage.removeItem(LEGACY_DRAFT_KEY);
+      const savedDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
       if (savedDraft) {
         const parsed = JSON.parse(savedDraft);
         if (parsed && typeof parsed === 'object') {
@@ -166,10 +159,11 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
             ...base,
             ...parsed,
             mode: safeMode,
+            companyName: normalizeCompanyName(parsed.companyName),
+            companyAddress: normalizeCompanyAddress(parsed.companyAddress || base.companyAddress),
             isPaymentReceiptView: false,
             paymentSummary: undefined,
-            documentNumber:
-              parsed.mode === 'receipt' ? base.documentNumber : parsed.documentNumber || base.documentNumber
+            documentNumber: parsed.mode === 'receipt' ? '' : (parsed.documentNumber || '')
           };
         }
       }
@@ -188,7 +182,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       setPdfError(null);
       setLastSavedFingerprint(initialData.id ? getDocFingerprint(initialData) : null);
       try {
-        localStorage.setItem('futurr_doc_studio_draft', JSON.stringify(initialData));
+        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(initialData));
       } catch (e) {}
       onClearInitialData?.();
       toast.success(`Loaded ${initialData.mode === 'invoice' ? 'Tax Invoice' : 'Quotation'} #${initialData.documentNumber}`);
@@ -203,7 +197,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   // Auto-persist draft to localStorage on any change so user inputs never vanish
   useEffect(() => {
     try {
-      localStorage.setItem('futurr_doc_studio_draft', JSON.stringify(docData));
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(docData));
     } catch (e) {
       console.warn('Failed to auto-persist document draft:', e);
     }
@@ -226,21 +220,11 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     }
   };
 
-  // Run auto-fit on initial mount and on window resize; also ensure fresh drafts get a sequential number
+  // Run auto-fit on initial mount and on window resize (new quotation numbers are allocated on Save)
   useEffect(() => {
     handleAutoFit();
     const onResize = () => handleAutoFit();
     window.addEventListener('resize', onResize);
-
-    const hasSavedDraft = Boolean(localStorage.getItem('futurr_doc_studio_draft'));
-    if (!hasSavedDraft && !initialData) {
-      api.getNextDocumentNumber('quotation')
-        .then((nextNum) => {
-          setDocData(prev => (prev.id || prev.isPaymentReceiptView) ? prev : { ...prev, documentNumber: nextNum });
-        })
-        .catch(() => {});
-    }
-
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
@@ -276,11 +260,11 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
 
         return {
           ...prev,
-          companyName: settings.companyName || prev.companyName,
+          companyName: normalizeCompanyName(settings.companyName || prev.companyName),
           companyTagline: settings.tagline || prev.companyTagline,
-          companyAddress: settings.companyAddress || prev.companyAddress,
+          companyAddress: normalizeCompanyAddress(settings.companyAddress || prev.companyAddress),
           logoUrl: settings.logo || prev.logoUrl,
-          signatoryName: prev.signatoryName || settings.companyName,
+          signatoryName: prev.signatoryName || normalizeCompanyName(settings.companyName),
           signatureDataUrl: settings.signature || prev.signatureDataUrl,
           bankDetails: updatedBank
         };
@@ -288,28 +272,20 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     }
   }, [settings]);
 
-  // Handle Mode Change (Quotation / Tax Invoice)
-  const handleModeChange = async (newMode: 'quotation' | 'invoice') => {
-    const prefix = newMode === 'quotation' ? 'QUO' : 'INV';
+  // Handle Mode Change (Quotation / Tax Invoice) — number is allocated from DB sequence on Save
+  const handleModeChange = (newMode: 'quotation' | 'invoice') => {
     setDocData(prev => ({
       ...prev,
       isPaymentReceiptView: false,
       paymentSummary: undefined,
       mode: newMode,
-      documentNumber: `${prefix}-FUT-...`
+      documentNumber: prev.id && prev.mode === newMode ? prev.documentNumber : ''
     }));
-    try {
-      const nextNum = await api.getNextDocumentNumber(newMode);
-      setDocData(prev => prev.mode === newMode ? { ...prev, documentNumber: nextNum } : prev);
-    } catch {
-      const randNum = Math.floor(100 + Math.random() * 900);
-      setDocData(prev => prev.mode === newMode ? { ...prev, documentNumber: `${prefix}-FUT-${randNum}` } : prev);
-    }
   };
 
-  // Handle Loading a Customer or CRM Lead
-  const handleSelectCustomer = (selectionIdStr: string) => {
-    if (!selectionIdStr) {
+  // Handle Loading a Customer or CRM Lead (prefixed values so a Lead ID is never saved as customer_id)
+  const handleSelectCustomer = (selectionKey: string) => {
+    if (!selectionKey) {
       setDocData(prev => ({
         ...prev,
         customerId: null
@@ -317,42 +293,48 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       return;
     }
 
-    // 1. Search in Registered Customers
-    const selectedCustomer = customers.find((c: any) => String(c.id) === String(selectionIdStr));
-    if (selectedCustomer) {
-      const addr = selectedCustomer.dynamic_fields?.address || selectedCustomer.address || '';
-      setDocData(prev => ({
-        ...prev,
-        customerId: selectedCustomer.id,
-        customerName: selectedCustomer.name || '',
-        customerCompany: selectedCustomer.company || '',
-        customerEmail: selectedCustomer.email || '',
-        customerPhone: selectedCustomer.phone || '',
-        customerGst: selectedCustomer.gst || '',
-        customerAddress: addr || prev.customerAddress || '',
-        venue: addr || prev.venue || ''
-      }));
-      toast.success(`Loaded details for customer ${selectedCustomer.name}`);
-      return;
+    const [kind, rawId] = selectionKey.includes(':') ? selectionKey.split(':', 2) : ['cust', selectionKey];
+
+    // 1. Registered Customer -> links sales.customer_id
+    if (kind === 'cust') {
+      const selectedCustomer = customers.find((c: any) => String(c.id) === String(rawId));
+      if (selectedCustomer) {
+        const addr = selectedCustomer.dynamic_fields?.address || selectedCustomer.address || '';
+        setDocData(prev => ({
+          ...prev,
+          customerId: selectedCustomer.id,
+          customerName: selectedCustomer.name || '',
+          customerCompany: selectedCustomer.company || '',
+          customerEmail: selectedCustomer.email || '',
+          customerPhone: selectedCustomer.phone || '',
+          customerGst: selectedCustomer.gst || '',
+          customerAddress: addr || prev.customerAddress || '',
+          venue: addr || prev.venue || ''
+        }));
+        toast.success(`Loaded details for customer ${selectedCustomer.name}`);
+        return;
+      }
     }
 
-    // 2. Search in CRM Leads / Inquiries
-    const selectedLead = leads.find((l: any) => String(l.id) === String(selectionIdStr));
-    if (selectedLead) {
-      const addr = selectedLead.address || selectedLead.city || '';
-      setDocData(prev => ({
-        ...prev,
-        customerId: selectedLead.id,
-        customerName: selectedLead.name || selectedLead.contact_name || '',
-        customerCompany: selectedLead.company || '',
-        customerEmail: selectedLead.email || '',
-        customerPhone: selectedLead.phone || '',
-        customerGst: selectedLead.gst || '',
-        customerAddress: addr || prev.customerAddress || '',
-        venue: addr || prev.venue || '',
-        bookingRef: selectedLead.inquiry_id ? `FUT-${selectedLead.inquiry_id}` : prev.bookingRef
-      }));
-      toast.success(`Loaded details from CRM lead ${selectedLead.name}`);
+    // 2. CRM Lead / Inquiry -> copies contact fields without storing a non-customer FK in customer_id
+    if (kind === 'lead') {
+      const selectedLead = leads.find((l: any) => String(l.id) === String(rawId));
+      if (selectedLead) {
+        const addr = selectedLead.address || selectedLead.city || '';
+        setDocData(prev => ({
+          ...prev,
+          customerId: null,
+          customerName: selectedLead.name || selectedLead.contact_name || '',
+          customerCompany: selectedLead.company || '',
+          customerEmail: selectedLead.email || '',
+          customerPhone: selectedLead.phone || '',
+          customerGst: selectedLead.gst || '',
+          customerAddress: addr || prev.customerAddress || '',
+          venue: addr || prev.venue || '',
+          bookingRef: selectedLead.inquiry_id ? `FUT-${selectedLead.inquiry_id}` : prev.bookingRef
+        }));
+        toast.success(`Loaded details from CRM lead ${selectedLead.name} (not yet a registered customer)`);
+      }
     }
   };
 
@@ -386,33 +368,30 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     }
   };
 
-  // Reset document to default template
-  const handleResetTemplate = async () => {
+  // Reset document to blank template (number will be allocated from DB sequence on Save)
+  const handleResetTemplate = () => {
     const base = getInitialDocData();
     const defaults = settings?.doc_defaults;
     const activeMode: 'quotation' | 'invoice' = docData.mode === 'invoice' ? 'invoice' : 'quotation';
-    const prefix = activeMode === 'quotation' ? 'QUO' : 'INV';
-    let nextNum = `${prefix}-FUT-${Math.floor(100 + Math.random() * 900)}`;
-    try {
-      nextNum = await api.getNextDocumentNumber(activeMode);
-    } catch {
-      // Keep fallback number
-    }
 
     const resetData: DocumentData = {
       ...base,
       id: undefined,
+      pdfPath: null,
+      pdfVersion: 0,
+      pdfGeneratedAt: null,
       isPaymentReceiptView: false,
       paymentSummary: undefined,
       mode: activeMode,
-      documentNumber: nextNum,
+      documentNumber: '',
       termsAndConditions: defaults?.termsAndConditions || base.termsAndConditions,
-      transportCharges: defaults?.transportCharges ?? base.transportCharges,
+      transportCharges: 0,
       gstType: defaults?.gstType || base.gstType,
       gstRate: defaults?.gstRate ?? base.gstRate,
-      discount: defaults?.discount ?? 0,
-      companyAddress: settings?.companyAddress || base.companyAddress,
-      signatoryName: defaults?.signatoryName || settings?.companyName || base.signatoryName,
+      discount: 0,
+      companyName: normalizeCompanyName(settings?.companyName || base.companyName),
+      companyAddress: normalizeCompanyAddress(settings?.companyAddress || base.companyAddress),
+      signatoryName: defaults?.signatoryName || base.signatoryName,
       signatoryDesignation: defaults?.signatoryDesignation || base.signatoryDesignation,
       bankDetails: defaults?.bankDetails || (settings?.bank_accounts?.[0] ? {
         id: settings.bank_accounts[0].id,
@@ -423,16 +402,16 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         accountHolder: settings.bank_accounts[0].accountHolder,
         upiId: settings.bank_accounts[0].upiId
       } : base.bankDetails),
-      items: defaults?.defaultItems || base.items
+      items: []
     };
 
     setDocData(resetData);
     setPdfError(null);
     setLastSavedFingerprint(null);
     try {
-      localStorage.setItem('futurr_doc_studio_draft', JSON.stringify(resetData));
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(resetData));
     } catch (e) {}
-    toast.success('Document reset to default template');
+    toast.success('Started a new blank document');
   };
 
   // Load a past document into the studio for editing
@@ -535,43 +514,58 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   // Save/Sync into ERP (Supports update if editing past doc, or create if new)
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const docTotals = calculateDocumentTotals(docData);
-
       const safeMode: 'quotation' | 'invoice' = docData.mode === 'invoice' ? 'invoice' : 'quotation';
+      const wasUpdate = Boolean(docData.id);
+
+      // Allocate a running sequence number from the database when creating a new record without one
+      let resolvedDocNumber = (docData.documentNumber || '').trim();
+      if (!wasUpdate && (!resolvedDocNumber || resolvedDocNumber.toUpperCase() === 'AUTO' || resolvedDocNumber.endsWith('...'))) {
+        resolvedDocNumber = await api.getNextDocumentNumber(safeMode);
+      }
+
+      const workingDoc: DocumentData = {
+        ...docData,
+        documentNumber: resolvedDocNumber,
+        companyName: normalizeCompanyName(docData.companyName),
+        companyAddress: normalizeCompanyAddress(docData.companyAddress)
+      };
+
+      const docTotals = calculateDocumentTotals(workingDoc);
+
       const payload: any = {
-        customer_id: docData.customerId || null,
+        customer_id: workingDoc.customerId || null,
         category: safeMode === 'quotation' ? 'Quotation / Proposal' : 'Product Sales',
-        service_product: docData.items.map(i => i.name).join(', ') || 'Robotics Services',
-        project_name: docData.documentNumber,
+        service_product: workingDoc.items.map(i => i.name).join(', ') || 'Robotics Services',
+        project_name: resolvedDocNumber,
         amount: docTotals.subtotal,
         discount: docTotals.discount,
         tax: docTotals.totalTax,
         final_amount: docTotals.grandTotal,
         dynamic_fields: {
-          documentNumber: docData.documentNumber,
+          documentNumber: resolvedDocNumber,
           mode: safeMode,
-          issueDate: docData.issueDate,
-          dueDate: docData.dueDate,
-          customerName: docData.customerName,
-          customerCompany: docData.customerCompany,
-          customerAddress: docData.customerAddress,
-          companyAddress: docData.companyAddress,
-          customerEmail: docData.customerEmail,
-          customerPhone: docData.customerPhone,
-          customerGst: docData.customerGst,
-          venue: docData.venue,
-          bookingRef: docData.bookingRef,
-          items: docData.items,
-          transportCharges: docData.transportCharges,
-          discount: docData.discount,
-          gstType: docData.gstType,
-          gstRate: docData.gstRate,
-          signatoryName: docData.signatoryName,
-          signatoryDesignation: docData.signatoryDesignation,
-          termsAndConditions: docData.termsAndConditions,
-          bankDetails: docData.bankDetails,
+          issueDate: workingDoc.issueDate,
+          dueDate: workingDoc.dueDate,
+          customerName: workingDoc.customerName,
+          customerCompany: workingDoc.customerCompany,
+          customerAddress: workingDoc.customerAddress,
+          companyAddress: workingDoc.companyAddress,
+          customerEmail: workingDoc.customerEmail,
+          customerPhone: workingDoc.customerPhone,
+          customerGst: workingDoc.customerGst,
+          venue: workingDoc.venue,
+          bookingRef: workingDoc.bookingRef,
+          items: workingDoc.items,
+          transportCharges: workingDoc.transportCharges,
+          discount: workingDoc.discount,
+          gstType: workingDoc.gstType,
+          gstRate: workingDoc.gstRate,
+          signatoryName: workingDoc.signatoryName,
+          signatoryDesignation: workingDoc.signatoryDesignation,
+          termsAndConditions: workingDoc.termsAndConditions,
+          bankDetails: workingDoc.bankDetails,
           fullDocData: {
-            ...docData,
+            ...workingDoc,
             mode: safeMode,
             // Omit large base64 images from sales JSONB; settings provides them at render time
             signatureDataUrl: undefined,
@@ -582,20 +576,19 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
 
       if (safeMode === 'quotation') {
         payload.status = 'Quotation';
-      } else if (!docData.id) {
+      } else if (!workingDoc.id) {
         payload.status = 'Pending';
       }
 
-      const wasUpdate = Boolean(docData.id);
       let savedRecord: any;
-      if (docData.id) {
-        savedRecord = await api.updateSale(docData.id, payload);
+      if (workingDoc.id) {
+        savedRecord = await api.updateSale(workingDoc.id, payload);
       } else {
         savedRecord = await api.createSale(payload);
       }
 
-      const savedSnapshot = getDocFingerprint(docData);
-      setDocData(prev => ({ ...prev, id: savedRecord.id }));
+      const savedSnapshot = getDocFingerprint(workingDoc);
+      setDocData(prev => ({ ...prev, id: savedRecord.id, documentNumber: resolvedDocNumber }));
       setLastSavedFingerprint(savedSnapshot);
 
       // Generate a new versioned PDF on the server. If it fails, still keep the saved quotation!
@@ -617,6 +610,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         setDocData(prev => ({
           ...prev,
           id: savedRecord.id,
+          documentNumber: resolvedDocNumber,
           ...pdfResult
         }));
         setPdfError(null);
@@ -627,9 +621,9 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         setIsGeneratingPdf(false);
       }
 
-      return { savedRecord, wasUpdate, pdfResult, pdfFailureMessage };
+      return { savedRecord, wasUpdate, resolvedDocNumber, pdfResult, pdfFailureMessage };
     },
-    onSuccess: ({ wasUpdate, pdfResult, pdfFailureMessage }) => {
+    onSuccess: ({ wasUpdate, resolvedDocNumber, pdfResult, pdfFailureMessage }) => {
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
       queryClient.invalidateQueries({ queryKey: ['payments'] });
@@ -637,11 +631,11 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       const actionLabel = wasUpdate ? 'updated' : 'saved';
       if (pdfResult) {
         toast.success(
-          `Document #${docData.documentNumber} ${actionLabel} & PDF v${pdfResult.pdfVersion} generated!`
+          `Document #${resolvedDocNumber} ${actionLabel} & PDF v${pdfResult.pdfVersion} generated!`
         );
       } else {
         toast.error(
-          `Document #${docData.documentNumber} was ${actionLabel}, but PDF generation failed: ${pdfFailureMessage}. You can retry below.`,
+          `Document #${resolvedDocNumber} was ${actionLabel}, but PDF generation failed: ${pdfFailureMessage}. You can retry below.`,
           { duration: 7000 }
         );
       }
@@ -678,7 +672,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
           <div className="flex items-center gap-2 w-full md:w-auto">
             <span className="text-xs font-bold text-slate-500 shrink-0">Client:</span>
             <select
-              value={docData.customerId ? String(docData.customerId) : ''}
+              value={docData.customerId ? `cust:${docData.customerId}` : ''}
               onChange={(e) => handleSelectCustomer(e.target.value)}
               className="flex-1 md:flex-initial px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-purple-500/20 max-w-full md:max-w-xs"
             >
@@ -686,7 +680,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
               {customers.length > 0 && (
                 <optgroup label="Registered Customers">
                   {customers.map((c: any) => (
-                    <option key={`cust_${c.id}`} value={String(c.id)}>
+                    <option key={`cust_${c.id}`} value={`cust:${c.id}`}>
                       {c.name} {c.company ? `(${c.company})` : ''}
                     </option>
                   ))}
@@ -695,7 +689,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
               {leads.length > 0 && (
                 <optgroup label="CRM Inquiries & Leads">
                   {leads.map((l: any) => (
-                    <option key={`lead_${l.id}`} value={String(l.id)}>
+                    <option key={`lead_${l.id}`} value={`lead:${l.id}`}>
                       {l.name || l.contact_name} {l.company ? `(${l.company})` : ''}
                     </option>
                   ))}
@@ -879,13 +873,8 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
             )}
             <button
               type="button"
-              onClick={async () => {
+              onClick={() => {
                 const safeMode: 'quotation' | 'invoice' = docData.mode === 'invoice' ? 'invoice' : 'quotation';
-                const prefix = safeMode === 'quotation' ? 'QUO' : 'INV';
-                let newDocNum = `${prefix}-FUT-${Math.floor(100 + Math.random() * 900)}`;
-                try {
-                  newDocNum = await api.getNextDocumentNumber(safeMode);
-                } catch {}
                 setDocData(prev => ({
                   ...prev,
                   id: undefined,
@@ -895,11 +884,11 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                   isPaymentReceiptView: false,
                   paymentSummary: undefined,
                   mode: safeMode,
-                  documentNumber: newDocNum
+                  documentNumber: ''
                 }));
                 setPdfError(null);
                 setLastSavedFingerprint(null);
-                toast.success(`Duplicated as new document #${newDocNum}`);
+                toast.success('Duplicated as a new document (number will be assigned on Save)');
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold transition-all shadow-xs"
             >

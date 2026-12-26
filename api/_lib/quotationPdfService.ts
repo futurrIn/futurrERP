@@ -3,6 +3,8 @@ import {
   DOCUMENTS_BUCKET,
   SIGNED_URL_TTL_SECONDS,
   buildPdfStoragePath,
+  normalizeCompanyAddress,
+  normalizeCompanyName,
   normalizeGstType,
   normalizeLineItems,
   sanitizePathSegment,
@@ -75,14 +77,14 @@ function buildPdfInputFromSale(sale: any, settings: any): { input: PdfDocumentIn
     gstType: normalizeGstType(df.gstType || (Number(sale?.tax) > 0 ? 'cgst_sgst' : 'exempt')),
     gstRate: Number(df.gstRate ?? fullDoc.gstRate) || 18,
     logoUrl: settings?.logo || fullDoc.logoUrl || '/logo.svg',
-    companyName: settings?.companyName || fullDoc.companyName || 'Futurr Innovations and Research',
+    companyName: normalizeCompanyName(settings?.companyName || fullDoc.companyName),
     companyTagline: settings?.tagline || fullDoc.companyTagline,
-    companyAddress: settings?.companyAddress || fullDoc.companyAddress || df.companyAddress || '',
+    companyAddress: normalizeCompanyAddress(settings?.companyAddress || fullDoc.companyAddress || df.companyAddress),
     signatoryName: fullDoc.signatoryName || df.signatoryName || 'Authorized Signatory',
     signatoryDesignation:
       fullDoc.signatoryDesignation ||
       df.signatoryDesignation ||
-      `Authorized Signatory, ${settings?.companyName || 'Futurr Innovations and Research'}`,
+      `Authorized Signatory, ${normalizeCompanyName(settings?.companyName)}`,
     signatureDataUrl: settings?.signature || fullDoc.signatureDataUrl,
     termsAndConditions: fullDoc.termsAndConditions || df.termsAndConditions,
     bankDetails: {

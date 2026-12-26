@@ -1,4 +1,5 @@
 import { DocumentData } from '../types';
+import { normalizeCompanyAddress, normalizeCompanyName } from '../../../../shared/quotation';
 
 /**
  * Constructs a DocumentStudio-compatible DocumentData object from a saved `sales` record,
@@ -63,9 +64,9 @@ export function buildDocDataFromSale(
     gstType: df.gstType || (Number(sale?.tax) > 0 ? 'cgst_sgst' : 'exempt'),
     gstRate: Number(df.gstRate ?? fullDoc.gstRate) || 18,
     logoUrl: settings?.logo || fullDoc.logoUrl || '/logo.svg',
-    companyName: settings?.companyName || fullDoc.companyName || 'Futurr Innovations and Research',
+    companyName: normalizeCompanyName(settings?.companyName || fullDoc.companyName),
     companyTagline: settings?.tagline || fullDoc.companyTagline || 'Advanced Humanoid & Quadruped Robotics, High-Tech Stage Deployments & Automation',
-    companyAddress: settings?.companyAddress || fullDoc.companyAddress || '',
+    companyAddress: normalizeCompanyAddress(settings?.companyAddress || fullDoc.companyAddress),
     brandPreset: fullDoc.brandPreset || 'Neo-Core',
     badgeBg: fullDoc.badgeBg || 'dark',
     signatoryName: fullDoc.signatoryName || 'Albin - Operations Lead',

@@ -188,7 +188,64 @@ export function isQuotationSaleRecord(sale: any): boolean {
   if (sale.status !== 'Pending') return false;
   return (
     sale.dynamic_fields?.mode === 'quotation' ||
+    sale.df_mode === 'quotation' ||
     sale.category === 'Quotation / Proposal' ||
     String(sale.project_name || '').startsWith('QUO-')
   );
+}
+
+/**
+ * Resolves the real customer name for list/detail views without requiring heavy
+ * full dynamic_fields blobs. Works with both full sales rows and lightweight
+ * PostgREST JSON path projections (df_customer_name / df_full_customer_name).
+ */
+export function resolveSaleCustomerName(sale: any): string {
+  const candidates = [
+    sale?.customers?.name,
+    sale?.df_customer_name,
+    sale?.df_full_customer_name,
+    sale?.dynamic_fields?.customerName,
+    sale?.dynamic_fields?.fullDocData?.customerName
+  ];
+  for (const val of candidates) {
+    const trimmed = typeof val === 'string' ? val.trim() : '';
+    if (trimmed && trimmed.toLowerCase() !== 'contact not recorded') {
+      return trimmed;
+    }
+  }
+  return '';
+}
+
+export function resolveSaleCustomerCompany(sale: any): string {
+  const candidates = [
+    sale?.customers?.company,
+    sale?.df_customer_company,
+    sale?.df_full_customer_company,
+    sale?.dynamic_fields?.customerCompany,
+    sale?.dynamic_fields?.fullDocData?.customerCompany
+  ];
+  for (const val of candidates) {
+    const trimmed = typeof val === 'string' ? val.trim() : '';
+    if (trimmed) return trimmed;
+  }
+  return '';
+}
+
+export const CANONICAL_COMPANY_NAME = 'Futurr Innovations and Research';
+export const DEFAULT_COMPANY_ADDRESS =
+  'First Floor, AK Building, opposite KSRTC, Mannarcad Road, Perinthalmanna, Malappuram, Kerala-679322';
+
+export function normalizeCompanyName(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return CANONICAL_COMPANY_NAME;
+  if (/^futurr innovations and research$/i.test(trimmed)) {
+    return CANONICAL_COMPANY_NAME;
+  }
+  return trimmed;
+}
+
+export function normalizeCompanyAddress(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return '';
+  return trimmed.replace(/\boppsosite\b/gi, 'opposite');
 }

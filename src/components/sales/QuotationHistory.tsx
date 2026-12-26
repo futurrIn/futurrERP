@@ -7,6 +7,7 @@ import { toast } from 'react-hot-toast';
 import { isUnconvertedQuotation } from '../../utils/accounting';
 import { buildDocDataFromSale } from '../document-studio/utils/docBuilder';
 import { DocumentData } from '../document-studio/types';
+import { resolveSaleCustomerCompany, resolveSaleCustomerName } from '../../../shared/quotation';
 
 interface QuotationHistoryProps {
   onOpenInStudio: (docData: DocumentData) => void;
@@ -42,10 +43,13 @@ const QuotationHistory: React.FC<QuotationHistoryProps> = ({ onOpenInStudio }) =
     return sales.filter((s: any) => {
       if (!isUnconvertedQuotation(s)) return false;
       if (!q) return true;
+      const custName = resolveSaleCustomerName(s).toLowerCase();
+      const custCompany = resolveSaleCustomerCompany(s).toLowerCase();
       return (
         s.project_name?.toLowerCase().includes(q) ||
-        s.customers?.name?.toLowerCase().includes(q) ||
-        s.customers?.company?.toLowerCase().includes(q) ||
+        s.df_doc_number?.toLowerCase().includes(q) ||
+        custName.includes(q) ||
+        custCompany.includes(q) ||
         s.service_product?.toLowerCase().includes(q)
       );
     });
@@ -137,8 +141,8 @@ const QuotationHistory: React.FC<QuotationHistoryProps> = ({ onOpenInStudio }) =
                       </div>
                     </td>
                     <td className="p-4">
-                      <div className="font-bold text-slate-800">{quote.customers?.name || 'Direct Client'}</div>
-                      <div className="text-xs text-slate-500">{quote.customers?.company}</div>
+                      <div className="font-bold text-slate-800">{resolveSaleCustomerName(quote) || 'Direct Client'}</div>
+                      <div className="text-xs text-slate-500">{resolveSaleCustomerCompany(quote)}</div>
                     </td>
                     <td className="p-4 text-sm text-slate-700 max-w-xs truncate" title={quote.service_product}>
                       {quote.service_product}

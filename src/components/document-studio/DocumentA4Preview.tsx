@@ -1,8 +1,9 @@
 import React from 'react';
-import { MapPin, ShieldCheck } from 'lucide-react';
+import { MapPin } from 'lucide-react';
 import { DocumentData } from './types';
 import { calculateDocumentTotals, formatINR } from './utils/calculations';
 import { paginateDocumentItems } from './utils/pagination';
+import { normalizeCompanyAddress, normalizeCompanyName } from '../../../shared/quotation';
 
 interface DocumentA4PreviewProps {
   data: DocumentData;
@@ -43,6 +44,9 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
   };
 
   const badge = getModeBadge();
+  const displayCompanyName = normalizeCompanyName(data.companyName);
+  const displayCompanyAddress = normalizeCompanyAddress(data.companyAddress);
+  const displayDocNumber = data.documentNumber || 'Auto-assigned on save';
 
   return (
     <div className="w-full flex justify-center py-2 px-1 overflow-x-auto">
@@ -139,7 +143,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
 
                         <div>
                           <h1 className="text-2xl font-black m-0 leading-tight" style={{ color: '#ffffff', letterSpacing: '0.02em', wordSpacing: '0.08em' }}>
-                            {data.companyName || 'Futurr Innovations and Research'}
+                            {displayCompanyName}
                           </h1>
                           <p className="text-xs font-medium mt-1 leading-snug" style={{ color: '#f3e8ff', letterSpacing: '0.01em', wordSpacing: '0.06em' }}>
                             {data.companyTagline || 'Advanced Humanoid & Quadruped Robotics, High-Tech Stage Deployments & Automation'}
@@ -149,10 +153,10 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                             <span style={{ color: '#c084fc' }}>•</span>
                             <span style={{ color: '#e9d5ff' }}>R&amp;D Operations</span>
                           </div>
-                          {data.companyAddress && (
+                          {displayCompanyAddress && (
                             <div className="flex items-start gap-1 text-[9.5px] font-medium mt-1.5 leading-snug max-w-md" style={{ color: '#e9d5ff' }}>
                               <MapPin size={11} style={{ color: '#c084fc' }} className="shrink-0 mt-0.5" />
-                              <span>{data.companyAddress}</span>
+                              <span>{displayCompanyAddress}</span>
                             </div>
                           )}
                         </div>
@@ -170,7 +174,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                           {badge.title}
                         </div>
                         <div className="text-xl font-black tracking-wide" style={{ color: '#ffffff' }}>
-                          {data.documentNumber || 'QUO-FUT-001'}
+                          {displayDocNumber}
                         </div>
                         <div className="text-xs font-medium mt-1" style={{ color: '#f3e8ff' }}>
                           Date:&nbsp;<span className="font-bold" style={{ color: '#ffffff' }}>{data.issueDate || 'YYYY-MM-DD'}</span>
@@ -200,8 +204,8 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                         <span className="text-[10px] font-black uppercase tracking-widest block mb-1.5" style={{ color: '#64748b' }}>
                           {data.mode === 'invoice' ? 'BILLED TO:' : data.mode === 'receipt' ? 'RECEIVED FROM:' : 'BILLED / QUOTED TO:'}
                         </span>
-                        <div className="text-base font-black leading-tight" style={{ color: '#0f172a', wordSpacing: '0.06em' }}>
-                          {data.customerName || 'Contact not recorded'}
+                        <div className="text-base font-black leading-tight" style={{ color: data.customerName ? '#0f172a' : '#94a3b8', wordSpacing: '0.06em' }}>
+                          {data.customerName || 'Client not specified'}
                         </div>
                         {data.customerCompany && (
                           <div className="text-xs font-semibold mt-0.5" style={{ color: '#475569', wordSpacing: '0.06em' }}>
@@ -236,7 +240,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                             Event Date:&nbsp;<span className="font-bold" style={{ color: '#0f172a' }}>{data.dueDate || 'N/A'}</span>
                           </div>
                           <div>
-                            Ref / Booking:&nbsp;<span className="font-bold" style={{ color: '#6d28d9' }}>{data.bookingRef || data.documentNumber}</span>
+                            Ref / Booking:&nbsp;<span className="font-bold" style={{ color: '#6d28d9' }}>{data.bookingRef || data.documentNumber || '—'}</span>
                           </div>
                           {data.venue ? (
                             <div>
@@ -294,7 +298,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                       </div>
                       <div>
                         <h2 className="text-base font-black m-0 leading-tight" style={{ color: '#ffffff', letterSpacing: '0.02em', wordSpacing: '0.06em' }}>
-                          {data.companyName || 'Futurr Innovations and Research'}
+                          {displayCompanyName}
                         </h2>
                         <div className="flex items-center gap-2 text-[9.5px] font-bold uppercase tracking-wider mt-0.5" style={{ color: '#e9d5ff' }}>
                           <span>Pan-India Deployments</span>
@@ -313,7 +317,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                     <div className="text-right shrink-0 flex items-center gap-4">
                       <div className="text-right">
                         <div className="text-sm font-black tracking-wide" style={{ color: '#ffffff' }}>
-                          {data.documentNumber || 'QUO-FUT-001'}
+                          {displayDocNumber}
                         </div>
                         <div className="text-[10px] font-medium" style={{ color: '#f3e8ff' }}>
                           Date:&nbsp;<span className="font-bold" style={{ color: '#ffffff' }}>{data.issueDate || 'YYYY-MM-DD'}</span>
@@ -584,7 +588,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                 <div className="space-y-1 max-w-sm">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-black tracking-wide" style={{ color: '#0f172a', wordSpacing: '0.04em' }}>
-                      {data.companyName || 'Futurr Innovations and Research'}
+                      {displayCompanyName}
                     </span>
                     <span
                       className="px-2 py-0.5 text-[9px] font-bold rounded"
@@ -596,10 +600,10 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                   <div className="text-[11px] font-semibold" style={{ color: '#6d28d9', wordSpacing: '0.04em' }}>
                     Advanced Robotics &amp; Autonomous Systems Division
                   </div>
-                  {data.companyAddress && (
+                  {displayCompanyAddress && (
                     <div className="text-[9.5px] font-medium leading-snug flex items-start gap-1 line-clamp-2" style={{ color: '#64748b', wordSpacing: '0.03em' }}>
                       <MapPin size={11} className="shrink-0 mt-0.5" style={{ color: '#7c3aed' }} />
-                      <span>{data.companyAddress}</span>
+                      <span>{displayCompanyAddress}</span>
                     </div>
                   )}
                   <div className="text-[10px]" style={{ color: '#94a3b8', wordSpacing: '0.04em' }}>
@@ -615,14 +619,10 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                       width: '256px',
                       maxWidth: '256px',
                       backgroundColor: '#faf5ff',
-                      border: '1px dashed #c084fc',
+                      border: '1px solid #e9d5ff',
                       boxSizing: 'border-box'
                     }}
                   >
-                    <div className="text-[9px] font-black uppercase tracking-widest flex items-center justify-center gap-1" style={{ color: '#7c3aed' }}>
-                      <ShieldCheck size={11} /> DIGITAL SIGNATURE SLOT
-                    </div>
-
                     {/* Signature Render */}
                     <div
                       className="h-10 flex items-center justify-center overflow-hidden"
@@ -664,10 +664,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                         {data.signatoryName || 'Authorized Signatory'}
                       </div>
                       <div className="text-[10px] font-medium" style={{ color: '#64748b' }}>
-                        {data.signatoryDesignation || 'Authorized Signatory, Futurr Innovations and Research'}
-                      </div>
-                      <div className="text-[8px] font-mono tracking-wider mt-0.5" style={{ color: '#94a3b8' }}>
-                        ISO-256-M SHA1-PAD ELECTRONIC STAMP
+                        {data.signatoryDesignation || `Authorized Signatory, ${displayCompanyName}`}
                       </div>
                     </div>
                   </div>
