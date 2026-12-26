@@ -600,7 +600,7 @@ export const api = {
     const { data, error } = await supabase
       .from('sales')
       .select(
-        'id, customer_id, category, service_product, project_name, assigned_to, description, amount, discount, tax, final_amount, status, created_by, created_at, updated_at, pdf_path, pdf_version, pdf_generated_at, df_customer_name:dynamic_fields->>customerName, df_customer_company:dynamic_fields->>customerCompany, df_mode:dynamic_fields->>mode, df_doc_number:dynamic_fields->>documentNumber, df_full_customer_name:dynamic_fields->fullDocData->>customerName, df_full_customer_company:dynamic_fields->fullDocData->>customerCompany, customers(id, name, company, phone, email, gst, customer_type, dynamic_fields)'
+        'id, customer_id, category, service_product, project_name, assigned_to, description, amount, discount, tax, final_amount, status, created_by, created_at, updated_at, pdf_path, pdf_drive_file_id, pdf_version, pdf_generated_at, df_customer_name:dynamic_fields->>customerName, df_customer_company:dynamic_fields->>customerCompany, df_mode:dynamic_fields->>mode, df_doc_number:dynamic_fields->>documentNumber, df_full_customer_name:dynamic_fields->fullDocData->>customerName, df_full_customer_company:dynamic_fields->fullDocData->>customerCompany, customers(id, name, company, phone, email, gst, customer_type, dynamic_fields)'
       )
       .order('created_at', { ascending: false });
     if (error) {
@@ -695,6 +695,7 @@ export const api = {
       quotationId: number;
       documentNumber: string;
       pdfPath: string;
+      pdfDriveFileId: string;
       pdfVersion: number;
       pdfGeneratedAt: string;
       signedUrl: string;
@@ -729,6 +730,7 @@ export const api = {
       quotationId: number;
       documentNumber: string;
       pdfPath: string;
+      pdfDriveFileId: string;
       pdfVersion: number;
       pdfGeneratedAt: string;
       signedUrl: string;

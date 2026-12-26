@@ -57,7 +57,6 @@ export interface TotalsInput {
 
 export const DEFAULT_GST_RATE = 18;
 export const SIGNED_URL_TTL_SECONDS = 600; // 10 minutes
-export const DOCUMENTS_BUCKET = 'documents';
 
 /**
  * Normalizes GST type from either internal ('exempt') or external ('not_applicable')

@@ -1,8 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  DOCUMENTS_BUCKET,
   SIGNED_URL_TTL_SECONDS,
-  buildPdfStoragePath,
   normalizeCompanyAddress,
   normalizeCompanyName,
   normalizeGstType,
@@ -10,13 +8,16 @@ import {
   sanitizePathSegment,
   type DocumentMode
 } from '../../shared/quotation';
+import { downloadPdfFromDrive, trashDriveFile, uploadPdfToDrive } from './googleDrive';
+import { createPdfDownloadToken } from './pdfDownloadToken';
 import { generateDocumentPdfBuffer, type PdfDocumentInput } from './pdfGenerator';
 import { HttpError } from './supabaseAdmin';
 
 export interface GeneratedPdfResult {
   quotationId: number;
   documentNumber: string;
-  pdfPath: string;
+  pdfPath: string; // Google Drive filename (e.g. QUO-FUT-1001-v1.pdf)
+  pdfDriveFileId: string;
   pdfVersion: number;
   pdfGeneratedAt: string;
   signedUrl: string;
@@ -24,13 +25,18 @@ export interface GeneratedPdfResult {
   filename: string;
 }
 
-function buildPdfInputFromSale(sale: any, settings: any): { input: PdfDocumentInput; mode: DocumentMode; docNumber: string } {
+function buildPdfInputFromSale(
+  sale: any,
+  settings: any
+): { input: PdfDocumentInput; mode: DocumentMode; docNumber: string } {
   const df = sale?.dynamic_fields || {};
   const fullDoc = df.fullDocData || {};
   const mode: DocumentMode =
     df.mode === 'invoice'
       ? 'invoice'
-      : df.mode === 'quotation' || sale?.status === 'Quotation' || String(sale?.category || '').toLowerCase().includes('quotation')
+      : df.mode === 'quotation' ||
+        sale?.status === 'Quotation' ||
+        String(sale?.category || '').toLowerCase().includes('quotation')
       ? 'quotation'
       : 'invoice';
 
@@ -79,7 +85,9 @@ function buildPdfInputFromSale(sale: any, settings: any): { input: PdfDocumentIn
     logoUrl: settings?.logo || fullDoc.logoUrl || '/logo.svg',
     companyName: normalizeCompanyName(settings?.companyName || fullDoc.companyName),
     companyTagline: settings?.tagline || fullDoc.companyTagline,
-    companyAddress: normalizeCompanyAddress(settings?.companyAddress || fullDoc.companyAddress || df.companyAddress),
+    companyAddress: normalizeCompanyAddress(
+      settings?.companyAddress || fullDoc.companyAddress || df.companyAddress
+    ),
     signatoryName: fullDoc.signatoryName || df.signatoryName || 'Authorized Signatory',
     signatoryDesignation:
       fullDoc.signatoryDesignation ||
@@ -91,7 +99,8 @@ function buildPdfInputFromSale(sale: any, settings: any): { input: PdfDocumentIn
       bankName: bankRaw.bankName || settings?.bank_name || '',
       accountNumber: bankRaw.accountNumber || settings?.bank_account || '',
       ifsc: bankRaw.ifsc || settings?.bank_ifsc || '',
-      accountHolder: bankRaw.accountHolder || settings?.companyName || 'Futurr Innovations and Research',
+      accountHolder:
+        bankRaw.accountHolder || normalizeCompanyName(settings?.companyName),
       upiId: bankRaw.upiId || settings?.bank_upi || ''
     }
   };
@@ -99,15 +108,31 @@ function buildPdfInputFromSale(sale: any, settings: any): { input: PdfDocumentIn
   return { input, mode, docNumber };
 }
 
+function buildSignedDownloadUrl(params: {
+  baseUrl: string;
+  saleId: number;
+  fileId: string;
+  filename: string;
+}): string {
+  const token = createPdfDownloadToken({
+    saleId: params.saleId,
+    fileId: params.fileId,
+    filename: params.filename,
+    ttlSeconds: SIGNED_URL_TTL_SECONDS
+  });
+  const cleanBase = params.baseUrl.replace(/\/+$/, '');
+  return `${cleanBase}/api/quotations/pdf-download?token=${encodeURIComponent(token)}`;
+}
+
 /**
- * Generates a new versioned PDF on the server, uploads it to the PRIVATE 'documents'
- * Supabase Storage bucket at quotations/{id}/{document_number}-v{version}.pdf (never
- * overwriting previous versions), records pdf_path/pdf_version/pdf_generated_at on the
- * sale record, and returns a 10-minute signed URL.
+ * Generates a new versioned PDF on the server, uploads it as a NEW file to the private
+ * Google Drive folder (never overwrites in place), updates the sales record, and ONLY
+ * AFTER the DB update succeeds moves the previous Drive file to Trash.
  */
 export async function generateAndStoreQuotationPdf(
   adminClient: SupabaseClient,
-  saleId: number
+  saleId: number,
+  baseUrl: string
 ): Promise<GeneratedPdfResult> {
   if (!Number.isInteger(saleId) || saleId <= 0) {
     throw new HttpError(400, 'A valid numeric quotation/document id is required.');
@@ -125,86 +150,80 @@ export async function generateAndStoreQuotationPdf(
     throw new HttpError(404, `Document #${saleId} not found.`);
   }
 
-  const { input, mode, docNumber } = buildPdfInputFromSale(sale, settings);
+  const { input, docNumber } = buildPdfInputFromSale(sale, settings);
   const pdfBuffer = await generateDocumentPdfBuffer(input);
 
-  // Retry version bump if two concurrent requests race for the same version path
-  let nextVersion = (Number(sale.pdf_version) || 0) + 1;
-  let uploadedPath = '';
-  let lastUploadError: any = null;
+  const nextVersion = (Number(sale.pdf_version) || 0) + 1;
+  const filename = `${sanitizePathSegment(docNumber)}-v${nextVersion}.pdf`;
+  const previousFileId: string | null = sale.pdf_drive_file_id || null;
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const candidatePath = buildPdfStoragePath(mode, sale.id, docNumber, nextVersion);
-    const { error: uploadErr } = await adminClient.storage
-      .from(DOCUMENTS_BUCKET)
-      .upload(candidatePath, pdfBuffer, {
-        contentType: 'application/pdf',
-        cacheControl: 'private, max-age=3600',
-        upsert: false
-      });
+  // 1. Always upload as a NEW Google Drive file (never overwrites the original)
+  const uploaded = await uploadPdfToDrive({
+    filename,
+    pdfBuffer
+  });
 
-    if (!uploadErr) {
-      uploadedPath = candidatePath;
-      break;
-    }
-
-    lastUploadError = uploadErr;
-    const msg = String(uploadErr.message || '').toLowerCase();
-    if (msg.includes('already exists') || msg.includes('duplicate') || msg.includes('409')) {
-      nextVersion += 1;
-      continue;
-    }
-    break;
-  }
-
-  if (!uploadedPath) {
-    throw new HttpError(
-      500,
-      `Failed to store PDF in private bucket '${DOCUMENTS_BUCKET}': ${lastUploadError?.message || 'Unknown storage error'}`
-    );
-  }
-
+  // 2. Persist the new Drive file ID & version on the quotation record
   const generatedAt = new Date().toISOString();
   const { error: updateErr } = await adminClient
     .from('sales')
     .update({
-      pdf_path: uploadedPath,
+      pdf_path: uploaded.name,
+      pdf_drive_file_id: uploaded.id,
       pdf_version: nextVersion,
       pdf_generated_at: generatedAt
     })
     .eq('id', sale.id);
 
   if (updateErr) {
-    throw new HttpError(500, `PDF uploaded (${uploadedPath}) but failed to update record metadata: ${updateErr.message}`);
+    // Roll back orphan upload to Trash so Drive doesn't keep unreferenced duplicates
+    await trashDriveFile(uploaded.id).catch((err) => {
+      console.warn('[quotationPdfService] Could not trash orphan Drive file:', err?.message || err);
+    });
+    throw new HttpError(
+      500,
+      `PDF uploaded to Google Drive (${uploaded.name}) but failed to update record metadata: ${updateErr.message}`
+    );
   }
 
-  const { data: signedData, error: signErr } = await adminClient.storage
-    .from(DOCUMENTS_BUCKET)
-    .createSignedUrl(uploadedPath, SIGNED_URL_TTL_SECONDS);
-
-  if (signErr || !signedData?.signedUrl) {
-    throw new HttpError(500, `PDF saved but failed to create signed download URL: ${signErr?.message || 'Unknown error'}`);
+  // 3. Move the previous Drive file to Trash ONLY AFTER the new file & DB update succeed
+  if (previousFileId && previousFileId !== uploaded.id) {
+    await trashDriveFile(previousFileId).catch((err) => {
+      console.warn(
+        `[quotationPdfService] New PDF saved (${uploaded.name}), but failed to move old file ${previousFileId} to Trash:`,
+        err?.message || err
+      );
+    });
   }
+
+  const signedUrl = buildSignedDownloadUrl({
+    baseUrl,
+    saleId: sale.id,
+    fileId: uploaded.id,
+    filename: uploaded.name
+  });
 
   return {
     quotationId: sale.id,
     documentNumber: docNumber,
-    pdfPath: uploadedPath,
+    pdfPath: uploaded.name,
+    pdfDriveFileId: uploaded.id,
     pdfVersion: nextVersion,
     pdfGeneratedAt: generatedAt,
-    signedUrl: signedData.signedUrl,
+    signedUrl,
     expiresIn: SIGNED_URL_TTL_SECONDS,
-    filename: `${sanitizePathSegment(docNumber)}-v${nextVersion}.pdf`
+    filename: uploaded.name
   };
 }
 
 /**
- * Returns a fresh 10-minute signed URL for the stored PDF of a document.
- * Optionally generates v1 if no PDF has been stored yet.
+ * Returns a fresh 10-minute signed download URL for the stored Google Drive PDF.
+ * Optionally generates v1 if no PDF has been uploaded to Drive yet.
  */
 export async function getSignedQuotationPdfUrl(
   adminClient: SupabaseClient,
   saleId: number,
+  baseUrl: string,
   generateIfMissing = false
 ): Promise<GeneratedPdfResult> {
   if (!Number.isInteger(saleId) || saleId <= 0) {
@@ -213,7 +232,7 @@ export async function getSignedQuotationPdfUrl(
 
   const { data: sale, error: saleErr } = await adminClient
     .from('sales')
-    .select('id, project_name, dynamic_fields, pdf_path, pdf_version, pdf_generated_at')
+    .select('id, project_name, dynamic_fields, pdf_path, pdf_drive_file_id, pdf_version, pdf_generated_at')
     .eq('id', saleId)
     .maybeSingle();
 
@@ -224,32 +243,40 @@ export async function getSignedQuotationPdfUrl(
     throw new HttpError(404, `Document #${saleId} not found.`);
   }
 
-  if (!sale.pdf_path) {
+  if (!sale.pdf_drive_file_id) {
     if (generateIfMissing) {
-      return generateAndStoreQuotationPdf(adminClient, sale.id);
+      return generateAndStoreQuotationPdf(adminClient, sale.id, baseUrl);
     }
-    throw new HttpError(404, `No PDF has been generated yet for document #${saleId}.`);
+    throw new HttpError(404, `No Google Drive PDF has been generated yet for document #${saleId}.`);
   }
 
   const docNumber = String(sale.dynamic_fields?.documentNumber || sale.project_name || `DOC-${sale.id}`);
   const version = Number(sale.pdf_version) || 1;
+  const filename = sale.pdf_path || `${sanitizePathSegment(docNumber)}-v${version}.pdf`;
 
-  const { data: signedData, error: signErr } = await adminClient.storage
-    .from(DOCUMENTS_BUCKET)
-    .createSignedUrl(sale.pdf_path, SIGNED_URL_TTL_SECONDS);
-
-  if (signErr || !signedData?.signedUrl) {
-    throw new HttpError(500, `Failed to create signed URL: ${signErr?.message || 'Unknown error'}`);
-  }
+  const signedUrl = buildSignedDownloadUrl({
+    baseUrl,
+    saleId: sale.id,
+    fileId: sale.pdf_drive_file_id,
+    filename
+  });
 
   return {
     quotationId: sale.id,
     documentNumber: docNumber,
-    pdfPath: sale.pdf_path,
+    pdfPath: filename,
+    pdfDriveFileId: sale.pdf_drive_file_id,
     pdfVersion: version,
     pdfGeneratedAt: sale.pdf_generated_at || new Date().toISOString(),
-    signedUrl: signedData.signedUrl,
+    signedUrl,
     expiresIn: SIGNED_URL_TTL_SECONDS,
-    filename: `${sanitizePathSegment(docNumber)}-v${version}.pdf`
+    filename
   };
+}
+
+/**
+ * Downloads the raw PDF Buffer from Google Drive by file ID.
+ */
+export async function downloadStoredQuotationPdf(fileId: string): Promise<Buffer> {
+  return downloadPdfFromDrive(fileId);
 }

@@ -88,6 +88,7 @@ export interface McpAuthContext {
   role: string;
   clientId: string;
   scope: string;
+  baseUrl: string;
   adminClient: SupabaseClient;
 }
 
@@ -158,6 +159,7 @@ export async function authenticateMcpRequest(req: VercelRequest): Promise<McpAut
     role: profile.role,
     clientId: tokenRow.client_id,
     scope: tokenRow.scope,
+    baseUrl: getPublicBaseUrl(req),
     adminClient
   };
 }

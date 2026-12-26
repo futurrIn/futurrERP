@@ -12,7 +12,11 @@ import {
   resolveSaleCustomerName,
   toExternalGstType
 } from '../../shared/quotation';
-import { generateAndStoreQuotationPdf, getSignedQuotationPdfUrl } from './quotationPdfService';
+import {
+  downloadStoredQuotationPdf,
+  generateAndStoreQuotationPdf,
+  getSignedQuotationPdfUrl
+} from './quotationPdfService';
 import type { McpAuthContext } from './mcpAuth';
 
 export const ALLOWED_GST_TYPES = ['not_applicable', 'cgst_sgst', 'igst'] as const;
@@ -607,10 +611,11 @@ export async function runCreateQuotation(
   let pdfError: string | undefined;
   let finalRow = inserted;
   try {
-    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, inserted.id);
+    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, inserted.id, ctx.baseUrl);
     finalRow = {
       ...inserted,
       pdf_path: pdfRes.pdfPath,
+      pdf_drive_file_id: pdfRes.pdfDriveFileId,
       pdf_version: pdfRes.pdfVersion,
       pdf_generated_at: pdfRes.pdfGeneratedAt
     };
@@ -744,10 +749,11 @@ export async function runUpdateQuotation(
   let pdfError: string | undefined;
   let finalRow = updated;
   try {
-    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, updated.id);
+    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, updated.id, ctx.baseUrl);
     finalRow = {
       ...updated,
       pdf_path: pdfRes.pdfPath,
+      pdf_drive_file_id: pdfRes.pdfDriveFileId,
       pdf_version: pdfRes.pdfVersion,
       pdf_generated_at: pdfRes.pdfGeneratedAt
     };
@@ -765,22 +771,15 @@ export async function runGetQuotationPdf(ctx: McpAuthContext, rawInput: unknown)
   const input = GetQuotationPdfInputSchema.parse(rawInput);
   const sale = await resolveQuotationRow(ctx.adminClient, input);
 
-  const pdfMeta = await getSignedQuotationPdfUrl(ctx.adminClient, sale.id, true);
+  const pdfMeta = await getSignedQuotationPdfUrl(ctx.adminClient, sale.id, ctx.baseUrl, true);
+  const buffer = await downloadStoredQuotationPdf(pdfMeta.pdfDriveFileId);
 
-  const { data: fileBlob, error: dlErr } = await ctx.adminClient.storage
-    .from('documents')
-    .download(pdfMeta.pdfPath);
-
-  if (dlErr || !fileBlob) {
-    throw new Error(`Failed to download stored PDF: ${dlErr?.message || 'Unknown error'}`);
-  }
-
-  const buffer = Buffer.from(await fileBlob.arrayBuffer());
   return {
     quotationId: sale.id,
     documentNumber: pdfMeta.documentNumber,
     filename: pdfMeta.filename,
     pdfPath: pdfMeta.pdfPath,
+    pdfDriveFileId: pdfMeta.pdfDriveFileId,
     pdfVersion: pdfMeta.pdfVersion,
     signedUrl: pdfMeta.signedUrl,
     expiresIn: pdfMeta.expiresIn,
