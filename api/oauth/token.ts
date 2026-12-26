@@ -6,8 +6,8 @@ import {
   getMcpResourceUrl,
   sha256Hex,
   verifyPkceS256
-} from '../_lib/mcpAuth';
-import { getServiceRoleClient } from '../_lib/supabaseAdmin';
+} from '../_lib/mcpAuth.js';
+import { getServiceRoleClient } from '../_lib/supabaseAdmin.js';
 
 function parseBody(req: VercelRequest): Record<string, string> {
   if (!req.body) return {};

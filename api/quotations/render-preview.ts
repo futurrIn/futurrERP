@@ -6,9 +6,9 @@ import {
   normalizeGstType,
   normalizeLineItems,
   sanitizePathSegment
-} from '../../shared/quotation';
-import { generateDocumentPdfBuffer } from '../_lib/pdfGenerator';
-import { HttpError, requireAuthorizedUser } from '../_lib/supabaseAdmin';
+} from '../../shared/quotation.js';
+import { generateDocumentPdfBuffer } from '../_lib/pdfGenerator.js';
+import { HttpError, requireAuthorizedUser } from '../_lib/supabaseAdmin.js';
 
 const LineItemSchema = z.object({
   id: z.string().optional(),

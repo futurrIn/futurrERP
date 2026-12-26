@@ -7,11 +7,11 @@ import {
   normalizeLineItems,
   sanitizePathSegment,
   type DocumentMode
-} from '../../shared/quotation';
-import { downloadPdfFromDrive, trashDriveFile, uploadPdfToDrive } from './googleDrive';
-import { createPdfDownloadToken } from './pdfDownloadToken';
-import { generateDocumentPdfBuffer, type PdfDocumentInput } from './pdfGenerator';
-import { HttpError } from './supabaseAdmin';
+} from '../../shared/quotation.js';
+import { downloadPdfFromDrive, trashDriveFile, uploadPdfToDrive } from './googleDrive.js';
+import { createPdfDownloadToken } from './pdfDownloadToken.js';
+import { generateDocumentPdfBuffer, type PdfDocumentInput } from './pdfGenerator.js';
+import { HttpError } from './supabaseAdmin.js';
 
 export interface GeneratedPdfResult {
   quotationId: number;

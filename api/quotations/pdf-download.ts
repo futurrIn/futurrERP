@@ -1,8 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { downloadPdfFromDrive } from '../_lib/googleDrive';
-import { verifyPdfDownloadToken } from '../_lib/pdfDownloadToken';
-import { HttpError } from '../_lib/supabaseAdmin';
-import { sanitizePathSegment } from '../../shared/quotation';
+import { downloadPdfFromDrive } from '../_lib/googleDrive.js';
+import { verifyPdfDownloadToken } from '../_lib/pdfDownloadToken.js';
+import { HttpError } from '../_lib/supabaseAdmin.js';
+import { sanitizePathSegment } from '../../shared/quotation.js';
 
 /**
  * Streams a private Google Drive PDF using a 10-minute HMAC-signed link.

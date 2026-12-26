@@ -12,8 +12,8 @@ import {
   type BankDetails,
   type DocumentMode,
   type LineItem
-} from '../../shared/quotation';
-import { paginateDocumentItems } from '../../src/components/document-studio/utils/pagination';
+} from '../../shared/quotation.js';
+import { paginateDocumentItems } from '../../shared/pagination.js';
 
 export interface PdfDocumentInput {
   mode: DocumentMode;

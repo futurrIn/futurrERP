@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { getServiceRoleClient } from './supabaseAdmin';
+import { getServiceRoleClient } from './supabaseAdmin.js';
 
 export const MCP_SCOPE = 'mcp:quotations';
 export const ACCESS_TOKEN_TTL_SECONDS = 3600; // 1 hour

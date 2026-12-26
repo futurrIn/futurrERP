@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { MCP_SCOPE, getPublicBaseUrl } from '../_lib/mcpAuth';
+import { MCP_SCOPE, getPublicBaseUrl } from '../_lib/mcpAuth.js';
 
 /**
  * RFC 8414 OAuth 2.0 Authorization Server Metadata endpoint.

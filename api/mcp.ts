@@ -2,7 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { authenticateMcpRequest, sendMcpUnauthorized, type McpAuthContext } from './_lib/mcpAuth';
+import { authenticateMcpRequest, sendMcpUnauthorized, type McpAuthContext } from './_lib/mcpAuth.js';
 import {
   ALLOWED_GST_TYPES,
   logMcpCall,
@@ -13,7 +13,7 @@ import {
   runListQuotations,
   runSearchCustomers,
   runUpdateQuotation
-} from './_lib/mcpQuotationService';
+} from './_lib/mcpQuotationService.js';
 
 function createFuturrMcpServer(ctx: McpAuthContext): McpServer {
   const server = new McpServer({

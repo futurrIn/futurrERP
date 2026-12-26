@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["api", "shared", "src/components/document-studio/utils/pagination.ts", "src/components/document-studio/types.ts"]
+  "include": ["api", "shared"]
 }

@@ -11,13 +11,13 @@ import {
   resolveSaleCustomerCompany,
   resolveSaleCustomerName,
   toExternalGstType
-} from '../../shared/quotation';
+} from '../../shared/quotation.js';
 import {
   downloadStoredQuotationPdf,
   generateAndStoreQuotationPdf,
   getSignedQuotationPdfUrl
-} from './quotationPdfService';
-import type { McpAuthContext } from './mcpAuth';
+} from './quotationPdfService.js';
+import type { McpAuthContext } from './mcpAuth.js';
 
 export const ALLOWED_GST_TYPES = ['not_applicable', 'cgst_sgst', 'igst'] as const;
 

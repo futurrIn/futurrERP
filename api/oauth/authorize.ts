@@ -9,8 +9,8 @@ import {
   getMcpResourceUrl,
   getPublicBaseUrl,
   sha256Hex
-} from '../_lib/mcpAuth';
-import { getServiceRoleClient, getSupabaseAnonKey, getSupabaseUrl } from '../_lib/supabaseAdmin';
+} from '../_lib/mcpAuth.js';
+import { getServiceRoleClient, getSupabaseAnonKey, getSupabaseUrl } from '../_lib/supabaseAdmin.js';
 
 function parseBody(req: VercelRequest): Record<string, string> {
   if (!req.body) return {};

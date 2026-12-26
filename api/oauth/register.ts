@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { z } from 'zod';
-import { generateOpaqueToken, isAllowedRedirectUri } from '../_lib/mcpAuth';
-import { getServiceRoleClient } from '../_lib/supabaseAdmin';
+import { generateOpaqueToken, isAllowedRedirectUri } from '../_lib/mcpAuth.js';
+import { getServiceRoleClient } from '../_lib/supabaseAdmin.js';
 
 const RegisterSchema = z.object({
   client_name: z.string().max(120).optional(),

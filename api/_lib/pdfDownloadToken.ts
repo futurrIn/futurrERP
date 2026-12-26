@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { SIGNED_URL_TTL_SECONDS } from '../../shared/quotation';
-import { HttpError } from './supabaseAdmin';
+import { SIGNED_URL_TTL_SECONDS } from '../../shared/quotation.js';
+import { HttpError } from './supabaseAdmin.js';
 
 export interface PdfDownloadTokenPayload {
   saleId: number;

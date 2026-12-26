@@ -1,8 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { z } from 'zod';
-import { HttpError, requireAuthorizedUser } from '../_lib/supabaseAdmin';
-import { getSignedQuotationPdfUrl } from '../_lib/quotationPdfService';
-import { getPublicBaseUrl } from '../_lib/mcpAuth';
+import { HttpError, requireAuthorizedUser } from '../_lib/supabaseAdmin.js';
+import { getSignedQuotationPdfUrl } from '../_lib/quotationPdfService.js';
+import { getPublicBaseUrl } from '../_lib/mcpAuth.js';
 
 const QuerySchema = z.object({
   id: z.coerce.number().int().positive('A valid quotation/document id is required.'),

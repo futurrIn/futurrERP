@@ -1,4 +1,4 @@
-import { HttpError } from './supabaseAdmin';
+import { HttpError } from './supabaseAdmin.js';
 
 export interface GoogleDriveConfig {
   clientId: string;
