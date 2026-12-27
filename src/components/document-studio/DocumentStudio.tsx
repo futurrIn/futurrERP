@@ -462,7 +462,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       setPdfError(null);
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
-      toast.success(`PDF v${pdfResult.pdfVersion} is ready!`, { id: toastId });
+      toast.success(`PDF is ready!`, { id: toastId });
     } catch (err: any) {
       const msg = err?.message || 'Unknown PDF generation error';
       setPdfError(msg);
@@ -491,7 +491,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         }));
         setPdfError(null);
         triggerDownload(result.signedUrl, result.filename, false);
-        toast.success(`PDF v${result.pdfVersion} ready (10-min signed link)!`, { id: toastId });
+        toast.success(`PDF ready (10-min signed link)!`, { id: toastId });
       } else {
         const { blob, filename } = await api.renderDraftPdfPreview(docData);
         const objectUrl = URL.createObjectURL(blob);
@@ -631,7 +631,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       const actionLabel = wasUpdate ? 'updated' : 'saved';
       if (pdfResult) {
         toast.success(
-          `Document #${resolvedDocNumber} ${actionLabel} & PDF v${pdfResult.pdfVersion} generated!`
+          `Document #${resolvedDocNumber} ${actionLabel} & PDF ready!`
         );
       } else {
         toast.error(
@@ -847,14 +847,9 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                 <span className="text-[11px] text-amber-700 font-medium">
                   (ERP Record #{docData.id})
                 </span>
-                {docData.pdfVersion && docData.pdfVersion > 0 ? (
-                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    PDF v{docData.pdfVersion}
-                  </span>
-                ) : null}
               </div>
               <p className="text-[11px] text-amber-700/90 font-medium">
-                Edits will update this database record and generate a new PDF version, or you can duplicate it as a new copy.
+                Edits will update this database record and keep the PDF in sync, or you can duplicate it as a new copy.
               </p>
             </div>
           </div>
@@ -868,7 +863,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                 title="Download A4 PDF via 10-minute signed link"
               >
                 <Download size={13} />
-                <span>PDF v{docData.pdfVersion || 1}</span>
+                <span>Download PDF</span>
               </button>
             )}
             <button

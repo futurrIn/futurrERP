@@ -148,7 +148,7 @@ export async function renderQuotationPdfById(
 
   const { input, docNumber } = buildPdfInputFromSale(sale, settings);
   const version = Math.max(1, Number(sale.pdf_version) || 1);
-  const filename = `${sanitizePathSegment(docNumber)}-v${version}.pdf`;
+  const filename = `${sanitizePathSegment(docNumber)}.pdf`;
   const buffer = await generateDocumentPdfBuffer(input);
 
   return { buffer, filename, documentNumber: docNumber, version };
@@ -185,7 +185,7 @@ export async function generateAndStoreQuotationPdf(
   await generateDocumentPdfBuffer(input);
 
   const nextVersion = (Number(sale.pdf_version) || 0) + 1;
-  const filename = `${sanitizePathSegment(docNumber)}-v${nextVersion}.pdf`;
+  const filename = `${sanitizePathSegment(docNumber)}.pdf`;
   const generatedAt = new Date().toISOString();
 
   const { error: updateErr } = await adminClient
@@ -247,7 +247,7 @@ export async function getSignedQuotationPdfUrl(
 
   const docNumber = String(sale.dynamic_fields?.documentNumber || sale.project_name || `DOC-${sale.id}`);
   const version = Math.max(1, Number(sale.pdf_version) || 1);
-  const filename = `${sanitizePathSegment(docNumber)}-v${version}.pdf`;
+  const filename = `${sanitizePathSegment(docNumber)}.pdf`;
   const generatedAt = sale.pdf_generated_at || new Date().toISOString();
 
   const signedUrl = buildSignedDownloadUrl({

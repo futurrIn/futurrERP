@@ -113,11 +113,11 @@ describe('On-the-fly server PDF generation (zero external storage)', () => {
     );
 
     expect(res.pdfVersion).toBe(2);
-    expect(res.filename).toBe('QUO-FUT-1001-v2.pdf');
+    expect(res.filename).toBe('QUO-FUT-1001.pdf');
     expect(res.expiresIn).toBe(600);
     expect(res.signedUrl).toContain('https://futurr-erp.vercel.app/api/quotations/pdf-download?token=');
     expect(mock.getSale().pdf_version).toBe(2);
-    expect(mock.getSale().pdf_path).toBe('QUO-FUT-1001-v2.pdf');
+    expect(mock.getSale().pdf_path).toBe('QUO-FUT-1001.pdf');
 
     const freshLink = await getSignedQuotationPdfUrl(
       mock.client,
@@ -129,6 +129,6 @@ describe('On-the-fly server PDF generation (zero external storage)', () => {
 
     const rendered = await renderQuotationPdfById(mock.client, 7);
     expect(rendered.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
-    expect(rendered.filename).toBe('QUO-FUT-1001-v2.pdf');
+    expect(rendered.filename).toBe('QUO-FUT-1001.pdf');
   });
 });
