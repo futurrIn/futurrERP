@@ -13,9 +13,9 @@ import {
   toExternalGstType
 } from '../../shared/quotation.js';
 import {
-  downloadStoredQuotationPdf,
   generateAndStoreQuotationPdf,
-  getSignedQuotationPdfUrl
+  getSignedQuotationPdfUrl,
+  renderQuotationPdfById
 } from './quotationPdfService.js';
 import type { McpAuthContext } from './mcpAuth.js';
 
@@ -611,7 +611,7 @@ export async function runCreateQuotation(
   let pdfError: string | undefined;
   let finalRow = inserted;
   try {
-    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, inserted.id);
+    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, inserted.id, ctx.baseUrl);
     finalRow = {
       ...inserted,
       pdf_path: pdfRes.pdfPath,
@@ -748,7 +748,7 @@ export async function runUpdateQuotation(
   let pdfError: string | undefined;
   let finalRow = updated;
   try {
-    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, updated.id);
+    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, updated.id, ctx.baseUrl);
     finalRow = {
       ...updated,
       pdf_path: pdfRes.pdfPath,
@@ -769,8 +769,10 @@ export async function runGetQuotationPdf(ctx: McpAuthContext, rawInput: unknown)
   const input = GetQuotationPdfInputSchema.parse(rawInput);
   const sale = await resolveQuotationRow(ctx.adminClient, input);
 
-  const pdfMeta = await getSignedQuotationPdfUrl(ctx.adminClient, sale.id, true);
-  const buffer = await downloadStoredQuotationPdf(pdfMeta.pdfPath);
+  const [{ buffer }, pdfMeta] = await Promise.all([
+    renderQuotationPdfById(ctx.adminClient, sale.id),
+    getSignedQuotationPdfUrl(ctx.adminClient, sale.id, ctx.baseUrl)
+  ]);
 
   return {
     quotationId: sale.id,

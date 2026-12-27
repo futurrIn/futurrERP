@@ -462,7 +462,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       setPdfError(null);
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
-      toast.success(`PDF v${pdfResult.pdfVersion} saved securely!`, { id: toastId });
+      toast.success(`PDF v${pdfResult.pdfVersion} is ready!`, { id: toastId });
     } catch (err: any) {
       const msg = err?.message || 'Unknown PDF generation error';
       setPdfError(msg);
@@ -591,7 +591,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       setDocData(prev => ({ ...prev, id: savedRecord.id, documentNumber: resolvedDocNumber }));
       setLastSavedFingerprint(savedSnapshot);
 
-      // Generate a new versioned PDF on the server & store in private Cloudflare R2. If it fails, still keep the saved quotation!
+      // Verify server PDF generation & bump version metadata (rendered on the fly, no external storage). If it fails, still keep the saved quotation!
       let pdfResult: {
         pdfPath: string;
         pdfVersion: number;
@@ -865,7 +865,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                 disabled={isExporting}
                 onClick={handleExportPDF}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50"
-                title="Download private PDF via 10-minute signed link"
+                title="Download A4 PDF via 10-minute signed link"
               >
                 <Download size={13} />
                 <span>PDF v{docData.pdfVersion || 1}</span>

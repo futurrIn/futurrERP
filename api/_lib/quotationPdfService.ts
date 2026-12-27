@@ -1,7 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   SIGNED_URL_TTL_SECONDS,
-  buildPdfStoragePath,
   normalizeCompanyAddress,
   normalizeCompanyName,
   normalizeGstType,
@@ -9,19 +8,14 @@ import {
   sanitizePathSegment,
   type DocumentMode
 } from '../../shared/quotation.js';
-import {
-  createR2SignedDownloadUrl,
-  deleteR2Object,
-  downloadPdfFromR2,
-  uploadPdfToR2
-} from './r2Storage.js';
+import { createPdfDownloadToken } from './pdfDownloadToken.js';
 import { generateDocumentPdfBuffer, type PdfDocumentInput } from './pdfGenerator.js';
 import { HttpError } from './supabaseAdmin.js';
 
 export interface GeneratedPdfResult {
   quotationId: number;
   documentNumber: string;
-  pdfPath: string; // Private R2 object key: quotations/{id}/{docNumber}-v{version}.pdf
+  pdfPath: string; // Logical filename (e.g. QUO-FUT-1001-v2.pdf) — rendered on the fly, no external storage
   pdfVersion: number;
   pdfGeneratedAt: string;
   signedUrl: string;
@@ -112,21 +106,62 @@ function buildPdfInputFromSale(
   return { input, mode, docNumber };
 }
 
-function filenameFromKey(key: string, fallbackDocNum: string, version: number): string {
-  const parts = key.split('/');
-  const last = parts[parts.length - 1];
-  if (last && last.toLowerCase().endsWith('.pdf')) return last;
-  return `${sanitizePathSegment(fallbackDocNum)}-v${version}.pdf`;
+function buildSignedDownloadUrl(params: {
+  baseUrl: string;
+  saleId: number;
+  version: number;
+  filename: string;
+}): string {
+  const token = createPdfDownloadToken({
+    saleId: params.saleId,
+    version: params.version,
+    filename: params.filename,
+    ttlSeconds: SIGNED_URL_TTL_SECONDS
+  });
+  const cleanBase = params.baseUrl.replace(/\/+$/, '');
+  return `${cleanBase}/api/quotations/pdf-download?token=${encodeURIComponent(token)}`;
 }
 
 /**
- * Generates a new versioned PDF on the server, uploads it to the PRIVATE Cloudflare R2
- * bucket under quotations/{id}/{document_number}-v{version}.pdf (never overwrites in place),
- * updates the sales record, and ONLY AFTER the DB update succeeds deletes the previous R2 object.
+ * Renders the real-text A4 PDF on the fly directly from Supabase Postgres (no external
+ * storage bucket, no credit cards, no expiring OAuth tokens).
+ */
+export async function renderQuotationPdfById(
+  adminClient: SupabaseClient,
+  saleId: number
+): Promise<{ buffer: Buffer; filename: string; documentNumber: string; version: number }> {
+  if (!Number.isInteger(saleId) || saleId <= 0) {
+    throw new HttpError(400, 'A valid numeric quotation/document id is required.');
+  }
+
+  const [{ data: sale, error: saleErr }, { data: settings }] = await Promise.all([
+    adminClient.from('sales').select('*, customers(*)').eq('id', saleId).maybeSingle(),
+    adminClient.from('settings').select('*').eq('id', 1).maybeSingle()
+  ]);
+
+  if (saleErr) {
+    throw new HttpError(500, `Failed to load document #${saleId}: ${saleErr.message}`);
+  }
+  if (!sale) {
+    throw new HttpError(404, `Document #${saleId} not found.`);
+  }
+
+  const { input, docNumber } = buildPdfInputFromSale(sale, settings);
+  const version = Math.max(1, Number(sale.pdf_version) || 1);
+  const filename = `${sanitizePathSegment(docNumber)}-v${version}.pdf`;
+  const buffer = await generateDocumentPdfBuffer(input);
+
+  return { buffer, filename, documentNumber: docNumber, version };
+}
+
+/**
+ * Verifies the quotation PDF renders cleanly on the server, bumps pdf_version on the
+ * quotation record (no external storage), and returns a fresh 10-minute signed download link.
  */
 export async function generateAndStoreQuotationPdf(
   adminClient: SupabaseClient,
-  saleId: number
+  saleId: number,
+  baseUrl: string
 ): Promise<GeneratedPdfResult> {
   if (!Number.isInteger(saleId) || saleId <= 0) {
     throw new HttpError(400, 'A valid numeric quotation/document id is required.');
@@ -144,59 +179,39 @@ export async function generateAndStoreQuotationPdf(
     throw new HttpError(404, `Document #${saleId} not found.`);
   }
 
-  const { input, mode, docNumber } = buildPdfInputFromSale(sale, settings);
-  const pdfBuffer = await generateDocumentPdfBuffer(input);
+  const { input, docNumber } = buildPdfInputFromSale(sale, settings);
+
+  // Verify the PDF actually renders without error before bumping version
+  await generateDocumentPdfBuffer(input);
 
   const nextVersion = (Number(sale.pdf_version) || 0) + 1;
-  const newKey = buildPdfStoragePath(mode, sale.id, docNumber, nextVersion);
-  const filename = filenameFromKey(newKey, docNumber, nextVersion);
-  const previousKey: string | null = sale.pdf_path || null;
-
-  // 1. Upload as a NEW versioned key in Cloudflare R2 (never overwrites existing file)
-  await uploadPdfToR2({ key: newKey, pdfBuffer });
-
-  // 2. Persist the new R2 key & version on the quotation record
+  const filename = `${sanitizePathSegment(docNumber)}-v${nextVersion}.pdf`;
   const generatedAt = new Date().toISOString();
+
   const { error: updateErr } = await adminClient
     .from('sales')
     .update({
-      pdf_path: newKey,
+      pdf_path: filename,
       pdf_version: nextVersion,
       pdf_generated_at: generatedAt
     })
     .eq('id', sale.id);
 
   if (updateErr) {
-    // Roll back orphan upload so R2 stays clean
-    await deleteR2Object(newKey).catch((err) => {
-      console.warn('[quotationPdfService] Could not delete orphan R2 object:', err?.message || err);
-    });
-    throw new HttpError(
-      500,
-      `PDF uploaded to Cloudflare R2 (${newKey}) but failed to update record metadata: ${updateErr.message}`
-    );
+    throw new HttpError(500, `Failed to update PDF version metadata: ${updateErr.message}`);
   }
 
-  // 3. Remove the previous version object ONLY AFTER the new file & DB update succeed
-  if (previousKey && previousKey !== newKey && previousKey.includes('/')) {
-    await deleteR2Object(previousKey).catch((err) => {
-      console.warn(
-        `[quotationPdfService] New PDF saved (${newKey}), but failed to remove old R2 object ${previousKey}:`,
-        err?.message || err
-      );
-    });
-  }
-
-  const signedUrl = createR2SignedDownloadUrl({
-    key: newKey,
-    filename,
-    expiresInSeconds: SIGNED_URL_TTL_SECONDS
+  const signedUrl = buildSignedDownloadUrl({
+    baseUrl,
+    saleId: sale.id,
+    version: nextVersion,
+    filename
   });
 
   return {
     quotationId: sale.id,
     documentNumber: docNumber,
-    pdfPath: newKey,
+    pdfPath: filename,
     pdfVersion: nextVersion,
     pdfGeneratedAt: generatedAt,
     signedUrl,
@@ -206,13 +221,12 @@ export async function generateAndStoreQuotationPdf(
 }
 
 /**
- * Returns a fresh 10-minute SigV4 presigned URL for the stored Cloudflare R2 PDF.
- * Optionally generates v1 if no PDF exists in R2 yet.
+ * Returns a fresh 10-minute signed download URL that streams the quotation PDF on the fly.
  */
 export async function getSignedQuotationPdfUrl(
   adminClient: SupabaseClient,
   saleId: number,
-  generateIfMissing = false
+  baseUrl: string
 ): Promise<GeneratedPdfResult> {
   if (!Number.isInteger(saleId) || saleId <= 0) {
     throw new HttpError(400, 'A valid numeric quotation/document id is required.');
@@ -231,38 +245,26 @@ export async function getSignedQuotationPdfUrl(
     throw new HttpError(404, `Document #${saleId} not found.`);
   }
 
-  if (!sale.pdf_path || !String(sale.pdf_path).includes('/')) {
-    if (generateIfMissing) {
-      return generateAndStoreQuotationPdf(adminClient, sale.id);
-    }
-    throw new HttpError(404, `No R2 PDF has been generated yet for document #${saleId}.`);
-  }
-
   const docNumber = String(sale.dynamic_fields?.documentNumber || sale.project_name || `DOC-${sale.id}`);
-  const version = Number(sale.pdf_version) || 1;
-  const filename = filenameFromKey(sale.pdf_path, docNumber, version);
+  const version = Math.max(1, Number(sale.pdf_version) || 1);
+  const filename = `${sanitizePathSegment(docNumber)}-v${version}.pdf`;
+  const generatedAt = sale.pdf_generated_at || new Date().toISOString();
 
-  const signedUrl = createR2SignedDownloadUrl({
-    key: sale.pdf_path,
-    filename,
-    expiresInSeconds: SIGNED_URL_TTL_SECONDS
+  const signedUrl = buildSignedDownloadUrl({
+    baseUrl,
+    saleId: sale.id,
+    version,
+    filename
   });
 
   return {
     quotationId: sale.id,
     documentNumber: docNumber,
-    pdfPath: sale.pdf_path,
+    pdfPath: filename,
     pdfVersion: version,
-    pdfGeneratedAt: sale.pdf_generated_at || new Date().toISOString(),
+    pdfGeneratedAt: generatedAt,
     signedUrl,
     expiresIn: SIGNED_URL_TTL_SECONDS,
     filename
   };
-}
-
-/**
- * Downloads the raw PDF Buffer from private Cloudflare R2 by object key.
- */
-export async function downloadStoredQuotationPdf(key: string): Promise<Buffer> {
-  return downloadPdfFromR2(key);
 }

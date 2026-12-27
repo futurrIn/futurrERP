@@ -86,7 +86,7 @@ export interface DocumentData {
   termsAndConditions: string;
   bankDetails: BankDetails;
 
-  // Server-generated PDF metadata (private Cloudflare R2 bucket)
+  // Server-generated PDF metadata (rendered on the fly, no external storage)
   pdfPath?: string | null;
   pdfVersion?: number;
   pdfGeneratedAt?: string | null;
