@@ -85,7 +85,6 @@ export function buildDocDataFromSale(
         upiId: settings?.bank_upi || 'futurr@upi'
       },
     pdfPath: sale?.pdf_path ?? null,
-    pdfDriveFileId: sale?.pdf_drive_file_id ?? null,
     pdfVersion: Number(sale?.pdf_version) || 0,
     pdfGeneratedAt: sale?.pdf_generated_at ?? null
   };

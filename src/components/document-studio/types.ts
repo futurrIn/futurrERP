@@ -86,9 +86,8 @@ export interface DocumentData {
   termsAndConditions: string;
   bankDetails: BankDetails;
 
-  // Server-generated PDF metadata (private Google Drive folder)
+  // Server-generated PDF metadata (private Cloudflare R2 bucket)
   pdfPath?: string | null;
-  pdfDriveFileId?: string | null;
   pdfVersion?: number;
   pdfGeneratedAt?: string | null;
 }

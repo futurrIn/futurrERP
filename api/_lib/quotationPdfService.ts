@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   SIGNED_URL_TTL_SECONDS,
+  buildPdfStoragePath,
   normalizeCompanyAddress,
   normalizeCompanyName,
   normalizeGstType,
@@ -8,16 +9,19 @@ import {
   sanitizePathSegment,
   type DocumentMode
 } from '../../shared/quotation.js';
-import { downloadPdfFromDrive, trashDriveFile, uploadPdfToDrive } from './googleDrive.js';
-import { createPdfDownloadToken } from './pdfDownloadToken.js';
+import {
+  createR2SignedDownloadUrl,
+  deleteR2Object,
+  downloadPdfFromR2,
+  uploadPdfToR2
+} from './r2Storage.js';
 import { generateDocumentPdfBuffer, type PdfDocumentInput } from './pdfGenerator.js';
 import { HttpError } from './supabaseAdmin.js';
 
 export interface GeneratedPdfResult {
   quotationId: number;
   documentNumber: string;
-  pdfPath: string; // Google Drive filename (e.g. QUO-FUT-1001-v1.pdf)
-  pdfDriveFileId: string;
+  pdfPath: string; // Private R2 object key: quotations/{id}/{docNumber}-v{version}.pdf
   pdfVersion: number;
   pdfGeneratedAt: string;
   signedUrl: string;
@@ -108,31 +112,21 @@ function buildPdfInputFromSale(
   return { input, mode, docNumber };
 }
 
-function buildSignedDownloadUrl(params: {
-  baseUrl: string;
-  saleId: number;
-  fileId: string;
-  filename: string;
-}): string {
-  const token = createPdfDownloadToken({
-    saleId: params.saleId,
-    fileId: params.fileId,
-    filename: params.filename,
-    ttlSeconds: SIGNED_URL_TTL_SECONDS
-  });
-  const cleanBase = params.baseUrl.replace(/\/+$/, '');
-  return `${cleanBase}/api/quotations/pdf-download?token=${encodeURIComponent(token)}`;
+function filenameFromKey(key: string, fallbackDocNum: string, version: number): string {
+  const parts = key.split('/');
+  const last = parts[parts.length - 1];
+  if (last && last.toLowerCase().endsWith('.pdf')) return last;
+  return `${sanitizePathSegment(fallbackDocNum)}-v${version}.pdf`;
 }
 
 /**
- * Generates a new versioned PDF on the server, uploads it as a NEW file to the private
- * Google Drive folder (never overwrites in place), updates the sales record, and ONLY
- * AFTER the DB update succeeds moves the previous Drive file to Trash.
+ * Generates a new versioned PDF on the server, uploads it to the PRIVATE Cloudflare R2
+ * bucket under quotations/{id}/{document_number}-v{version}.pdf (never overwrites in place),
+ * updates the sales record, and ONLY AFTER the DB update succeeds deletes the previous R2 object.
  */
 export async function generateAndStoreQuotationPdf(
   adminClient: SupabaseClient,
-  saleId: number,
-  baseUrl: string
+  saleId: number
 ): Promise<GeneratedPdfResult> {
   if (!Number.isInteger(saleId) || saleId <= 0) {
     throw new HttpError(400, 'A valid numeric quotation/document id is required.');
@@ -150,80 +144,74 @@ export async function generateAndStoreQuotationPdf(
     throw new HttpError(404, `Document #${saleId} not found.`);
   }
 
-  const { input, docNumber } = buildPdfInputFromSale(sale, settings);
+  const { input, mode, docNumber } = buildPdfInputFromSale(sale, settings);
   const pdfBuffer = await generateDocumentPdfBuffer(input);
 
   const nextVersion = (Number(sale.pdf_version) || 0) + 1;
-  const filename = `${sanitizePathSegment(docNumber)}-v${nextVersion}.pdf`;
-  const previousFileId: string | null = sale.pdf_drive_file_id || null;
+  const newKey = buildPdfStoragePath(mode, sale.id, docNumber, nextVersion);
+  const filename = filenameFromKey(newKey, docNumber, nextVersion);
+  const previousKey: string | null = sale.pdf_path || null;
 
-  // 1. Always upload as a NEW Google Drive file (never overwrites the original)
-  const uploaded = await uploadPdfToDrive({
-    filename,
-    pdfBuffer
-  });
+  // 1. Upload as a NEW versioned key in Cloudflare R2 (never overwrites existing file)
+  await uploadPdfToR2({ key: newKey, pdfBuffer });
 
-  // 2. Persist the new Drive file ID & version on the quotation record
+  // 2. Persist the new R2 key & version on the quotation record
   const generatedAt = new Date().toISOString();
   const { error: updateErr } = await adminClient
     .from('sales')
     .update({
-      pdf_path: uploaded.name,
-      pdf_drive_file_id: uploaded.id,
+      pdf_path: newKey,
       pdf_version: nextVersion,
       pdf_generated_at: generatedAt
     })
     .eq('id', sale.id);
 
   if (updateErr) {
-    // Roll back orphan upload to Trash so Drive doesn't keep unreferenced duplicates
-    await trashDriveFile(uploaded.id).catch((err) => {
-      console.warn('[quotationPdfService] Could not trash orphan Drive file:', err?.message || err);
+    // Roll back orphan upload so R2 stays clean
+    await deleteR2Object(newKey).catch((err) => {
+      console.warn('[quotationPdfService] Could not delete orphan R2 object:', err?.message || err);
     });
     throw new HttpError(
       500,
-      `PDF uploaded to Google Drive (${uploaded.name}) but failed to update record metadata: ${updateErr.message}`
+      `PDF uploaded to Cloudflare R2 (${newKey}) but failed to update record metadata: ${updateErr.message}`
     );
   }
 
-  // 3. Move the previous Drive file to Trash ONLY AFTER the new file & DB update succeed
-  if (previousFileId && previousFileId !== uploaded.id) {
-    await trashDriveFile(previousFileId).catch((err) => {
+  // 3. Remove the previous version object ONLY AFTER the new file & DB update succeed
+  if (previousKey && previousKey !== newKey && previousKey.includes('/')) {
+    await deleteR2Object(previousKey).catch((err) => {
       console.warn(
-        `[quotationPdfService] New PDF saved (${uploaded.name}), but failed to move old file ${previousFileId} to Trash:`,
+        `[quotationPdfService] New PDF saved (${newKey}), but failed to remove old R2 object ${previousKey}:`,
         err?.message || err
       );
     });
   }
 
-  const signedUrl = buildSignedDownloadUrl({
-    baseUrl,
-    saleId: sale.id,
-    fileId: uploaded.id,
-    filename: uploaded.name
+  const signedUrl = createR2SignedDownloadUrl({
+    key: newKey,
+    filename,
+    expiresInSeconds: SIGNED_URL_TTL_SECONDS
   });
 
   return {
     quotationId: sale.id,
     documentNumber: docNumber,
-    pdfPath: uploaded.name,
-    pdfDriveFileId: uploaded.id,
+    pdfPath: newKey,
     pdfVersion: nextVersion,
     pdfGeneratedAt: generatedAt,
     signedUrl,
     expiresIn: SIGNED_URL_TTL_SECONDS,
-    filename: uploaded.name
+    filename
   };
 }
 
 /**
- * Returns a fresh 10-minute signed download URL for the stored Google Drive PDF.
- * Optionally generates v1 if no PDF has been uploaded to Drive yet.
+ * Returns a fresh 10-minute SigV4 presigned URL for the stored Cloudflare R2 PDF.
+ * Optionally generates v1 if no PDF exists in R2 yet.
  */
 export async function getSignedQuotationPdfUrl(
   adminClient: SupabaseClient,
   saleId: number,
-  baseUrl: string,
   generateIfMissing = false
 ): Promise<GeneratedPdfResult> {
   if (!Number.isInteger(saleId) || saleId <= 0) {
@@ -232,7 +220,7 @@ export async function getSignedQuotationPdfUrl(
 
   const { data: sale, error: saleErr } = await adminClient
     .from('sales')
-    .select('id, project_name, dynamic_fields, pdf_path, pdf_drive_file_id, pdf_version, pdf_generated_at')
+    .select('id, project_name, dynamic_fields, pdf_path, pdf_version, pdf_generated_at')
     .eq('id', saleId)
     .maybeSingle();
 
@@ -243,29 +231,27 @@ export async function getSignedQuotationPdfUrl(
     throw new HttpError(404, `Document #${saleId} not found.`);
   }
 
-  if (!sale.pdf_drive_file_id) {
+  if (!sale.pdf_path || !String(sale.pdf_path).includes('/')) {
     if (generateIfMissing) {
-      return generateAndStoreQuotationPdf(adminClient, sale.id, baseUrl);
+      return generateAndStoreQuotationPdf(adminClient, sale.id);
     }
-    throw new HttpError(404, `No Google Drive PDF has been generated yet for document #${saleId}.`);
+    throw new HttpError(404, `No R2 PDF has been generated yet for document #${saleId}.`);
   }
 
   const docNumber = String(sale.dynamic_fields?.documentNumber || sale.project_name || `DOC-${sale.id}`);
   const version = Number(sale.pdf_version) || 1;
-  const filename = sale.pdf_path || `${sanitizePathSegment(docNumber)}-v${version}.pdf`;
+  const filename = filenameFromKey(sale.pdf_path, docNumber, version);
 
-  const signedUrl = buildSignedDownloadUrl({
-    baseUrl,
-    saleId: sale.id,
-    fileId: sale.pdf_drive_file_id,
-    filename
+  const signedUrl = createR2SignedDownloadUrl({
+    key: sale.pdf_path,
+    filename,
+    expiresInSeconds: SIGNED_URL_TTL_SECONDS
   });
 
   return {
     quotationId: sale.id,
     documentNumber: docNumber,
-    pdfPath: filename,
-    pdfDriveFileId: sale.pdf_drive_file_id,
+    pdfPath: sale.pdf_path,
     pdfVersion: version,
     pdfGeneratedAt: sale.pdf_generated_at || new Date().toISOString(),
     signedUrl,
@@ -275,8 +261,8 @@ export async function getSignedQuotationPdfUrl(
 }
 
 /**
- * Downloads the raw PDF Buffer from Google Drive by file ID.
+ * Downloads the raw PDF Buffer from private Cloudflare R2 by object key.
  */
-export async function downloadStoredQuotationPdf(fileId: string): Promise<Buffer> {
-  return downloadPdfFromDrive(fileId);
+export async function downloadStoredQuotationPdf(key: string): Promise<Buffer> {
+  return downloadPdfFromR2(key);
 }

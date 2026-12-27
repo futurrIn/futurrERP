@@ -611,11 +611,10 @@ export async function runCreateQuotation(
   let pdfError: string | undefined;
   let finalRow = inserted;
   try {
-    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, inserted.id, ctx.baseUrl);
+    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, inserted.id);
     finalRow = {
       ...inserted,
       pdf_path: pdfRes.pdfPath,
-      pdf_drive_file_id: pdfRes.pdfDriveFileId,
       pdf_version: pdfRes.pdfVersion,
       pdf_generated_at: pdfRes.pdfGeneratedAt
     };
@@ -749,11 +748,10 @@ export async function runUpdateQuotation(
   let pdfError: string | undefined;
   let finalRow = updated;
   try {
-    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, updated.id, ctx.baseUrl);
+    const pdfRes = await generateAndStoreQuotationPdf(ctx.adminClient, updated.id);
     finalRow = {
       ...updated,
       pdf_path: pdfRes.pdfPath,
-      pdf_drive_file_id: pdfRes.pdfDriveFileId,
       pdf_version: pdfRes.pdfVersion,
       pdf_generated_at: pdfRes.pdfGeneratedAt
     };
@@ -771,15 +769,14 @@ export async function runGetQuotationPdf(ctx: McpAuthContext, rawInput: unknown)
   const input = GetQuotationPdfInputSchema.parse(rawInput);
   const sale = await resolveQuotationRow(ctx.adminClient, input);
 
-  const pdfMeta = await getSignedQuotationPdfUrl(ctx.adminClient, sale.id, ctx.baseUrl, true);
-  const buffer = await downloadStoredQuotationPdf(pdfMeta.pdfDriveFileId);
+  const pdfMeta = await getSignedQuotationPdfUrl(ctx.adminClient, sale.id, true);
+  const buffer = await downloadStoredQuotationPdf(pdfMeta.pdfPath);
 
   return {
     quotationId: sale.id,
     documentNumber: pdfMeta.documentNumber,
     filename: pdfMeta.filename,
     pdfPath: pdfMeta.pdfPath,
-    pdfDriveFileId: pdfMeta.pdfDriveFileId,
     pdfVersion: pdfMeta.pdfVersion,
     signedUrl: pdfMeta.signedUrl,
     expiresIn: pdfMeta.expiresIn,

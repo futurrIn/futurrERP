@@ -2,7 +2,6 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { z } from 'zod';
 import { HttpError, requireAuthorizedUser } from '../_lib/supabaseAdmin.js';
 import { getSignedQuotationPdfUrl } from '../_lib/quotationPdfService.js';
-import { getPublicBaseUrl } from '../_lib/mcpAuth.js';
 
 const QuerySchema = z.object({
   id: z.coerce.number().int().positive('A valid quotation/document id is required.'),
@@ -39,7 +38,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const result = await getSignedQuotationPdfUrl(
       adminClient,
       parsed.data.id,
-      getPublicBaseUrl(req),
       Boolean(parsed.data.generateIfMissing)
     );
     return res.status(200).json(result);

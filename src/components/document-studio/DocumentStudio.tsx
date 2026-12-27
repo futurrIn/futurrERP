@@ -378,7 +378,6 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       ...base,
       id: undefined,
       pdfPath: null,
-      pdfDriveFileId: null,
       pdfVersion: 0,
       pdfGeneratedAt: null,
       isPaymentReceiptView: false,
@@ -457,14 +456,13 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         ...prev,
         id: targetId,
         pdfPath: pdfResult.pdfPath,
-        pdfDriveFileId: pdfResult.pdfDriveFileId,
         pdfVersion: pdfResult.pdfVersion,
         pdfGeneratedAt: pdfResult.pdfGeneratedAt
       }));
       setPdfError(null);
       queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['sales-documents'] });
-      toast.success(`PDF v${pdfResult.pdfVersion} saved to Google Drive!`, { id: toastId });
+      toast.success(`PDF v${pdfResult.pdfVersion} saved securely!`, { id: toastId });
     } catch (err: any) {
       const msg = err?.message || 'Unknown PDF generation error';
       setPdfError(msg);
@@ -488,13 +486,12 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         setDocData(prev => ({
           ...prev,
           pdfPath: result.pdfPath,
-          pdfDriveFileId: result.pdfDriveFileId,
           pdfVersion: result.pdfVersion,
           pdfGeneratedAt: result.pdfGeneratedAt
         }));
         setPdfError(null);
         triggerDownload(result.signedUrl, result.filename, false);
-        toast.success(`PDF v${result.pdfVersion} ready from Google Drive (10-min signed link)!`, { id: toastId });
+        toast.success(`PDF v${result.pdfVersion} ready (10-min signed link)!`, { id: toastId });
       } else {
         const { blob, filename } = await api.renderDraftPdfPreview(docData);
         const objectUrl = URL.createObjectURL(blob);
@@ -594,10 +591,9 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       setDocData(prev => ({ ...prev, id: savedRecord.id, documentNumber: resolvedDocNumber }));
       setLastSavedFingerprint(savedSnapshot);
 
-      // Generate a new versioned PDF on the server & save to Google Drive. If it fails, still keep the saved quotation!
+      // Generate a new versioned PDF on the server & store in private Cloudflare R2. If it fails, still keep the saved quotation!
       let pdfResult: {
         pdfPath: string;
-        pdfDriveFileId: string;
         pdfVersion: number;
         pdfGeneratedAt: string;
       } | null = null;
@@ -608,7 +604,6 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
         const res = await api.generateDocumentPdf(savedRecord.id);
         pdfResult = {
           pdfPath: res.pdfPath,
-          pdfDriveFileId: res.pdfDriveFileId,
           pdfVersion: res.pdfVersion,
           pdfGeneratedAt: res.pdfGeneratedAt
         };
@@ -864,13 +859,13 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
-            {(docData.pdfDriveFileId || docData.pdfPath) && (
+            {docData.pdfPath && (
               <button
                 type="button"
                 disabled={isExporting}
                 onClick={handleExportPDF}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs disabled:opacity-50"
-                title="Download Google Drive PDF via 10-minute signed link"
+                title="Download private PDF via 10-minute signed link"
               >
                 <Download size={13} />
                 <span>PDF v{docData.pdfVersion || 1}</span>
@@ -884,7 +879,6 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
                   ...prev,
                   id: undefined,
                   pdfPath: null,
-                  pdfDriveFileId: null,
                   pdfVersion: 0,
                   pdfGeneratedAt: null,
                   isPaymentReceiptView: false,
