@@ -1,5 +1,10 @@
 import { DocumentData } from '../types';
-import { normalizeCompanyAddress, normalizeCompanyName } from '../../../../shared/quotation';
+import {
+  DEFAULT_QUOTATION_TERMS,
+  isReceiptWordingTerms,
+  normalizeCompanyAddress,
+  normalizeCompanyName
+} from '../../../../shared/quotation';
 
 /**
  * Constructs a DocumentStudio-compatible DocumentData object from a saved `sales` record,
@@ -73,9 +78,9 @@ export function buildDocDataFromSale(
     signatoryDesignation: fullDoc.signatoryDesignation || 'Authorized Signatory, Futurr Innovations and Research',
     signatureDataUrl: settings?.signature || fullDoc.signatureDataUrl,
     termsAndConditions:
-      fullDoc.termsAndConditions ||
-      df.termsAndConditions ||
-      'Bank transfer / NEFT / UPI settlement prior to dispatch. All bookings subject to operator safety clearance and technical verification.',
+      inferredMode === 'quotation' && isReceiptWordingTerms(fullDoc.termsAndConditions || df.termsAndConditions)
+        ? DEFAULT_QUOTATION_TERMS
+        : (fullDoc.termsAndConditions || df.termsAndConditions || DEFAULT_QUOTATION_TERMS),
     bankDetails: fullDoc.bankDetails ||
       df.bankDetails || {
         bankName: settings?.bank_name || 'HDFC Bank Ltd',

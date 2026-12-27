@@ -2,8 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import {
   DEFAULT_GST_RATE,
+  DEFAULT_QUOTATION_TERMS,
   calculateTotals,
   isQuotationSaleRecord,
+  isReceiptWordingTerms,
   normalizeCompanyAddress,
   normalizeCompanyName,
   normalizeGstType,
@@ -542,10 +544,10 @@ export async function runCreateQuotation(
         upiId: settings?.bank_upi || ''
       };
 
+  const rawDefaultTerms = settings?.doc_defaults?.termsAndConditions;
   const termsText =
     input.terms ||
-    settings?.doc_defaults?.termsAndConditions ||
-    'Bank transfer / NEFT / UPI settlement prior to dispatch. All bookings subject to operator safety clearance and technical verification.';
+    (rawDefaultTerms && !isReceiptWordingTerms(rawDefaultTerms) ? rawDefaultTerms : DEFAULT_QUOTATION_TERMS);
 
   const dynamicFields = {
     documentNumber: docNumber,
@@ -769,17 +771,33 @@ export async function runGetQuotationPdf(ctx: McpAuthContext, rawInput: unknown)
   const input = GetQuotationPdfInputSchema.parse(rawInput);
   const sale = await resolveQuotationRow(ctx.adminClient, input);
 
-  const [{ buffer }, pdfMeta] = await Promise.all([
+  const [{ buffer, filename, documentNumber, version }, pdfMeta] = await Promise.all([
     renderQuotationPdfById(ctx.adminClient, sale.id),
     getSignedQuotationPdfUrl(ctx.adminClient, sale.id, ctx.baseUrl)
   ]);
 
+  // Backfill PDF metadata on legacy quotations (e.g. pdf_version === 0 or pdf_path missing)
+  if (!sale.pdf_path || !sale.pdf_generated_at || (Number(sale.pdf_version) || 0) === 0) {
+    const generatedAt = new Date().toISOString();
+    const { error: backfillErr } = await ctx.adminClient
+      .from('sales')
+      .update({
+        pdf_path: filename,
+        pdf_version: Math.max(1, version),
+        pdf_generated_at: generatedAt
+      })
+      .eq('id', sale.id);
+    if (backfillErr) {
+      console.warn(`[mcp] Could not backfill PDF metadata for quotation #${sale.id}:`, backfillErr.message);
+    }
+  }
+
   return {
     quotationId: sale.id,
-    documentNumber: pdfMeta.documentNumber,
+    documentNumber: documentNumber || pdfMeta.documentNumber,
     filename: pdfMeta.filename,
     pdfPath: pdfMeta.pdfPath,
-    pdfVersion: pdfMeta.pdfVersion,
+    pdfVersion: Math.max(1, pdfMeta.pdfVersion),
     signedUrl: pdfMeta.signedUrl,
     expiresIn: pdfMeta.expiresIn,
     base64: buffer.toString('base64')

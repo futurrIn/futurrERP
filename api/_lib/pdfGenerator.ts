@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_QUOTATION_TERMS,
   calculateTotals,
   formatINR,
+  isReceiptWordingTerms,
   normalizeCompanyAddress,
   normalizeCompanyName,
   normalizeGstType,
@@ -216,9 +218,11 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
   const signatoryName = input.signatoryName || 'Authorized Signatory';
   const signatoryDesignation =
     input.signatoryDesignation || `Authorized Signatory, ${companyName}`;
+  const rawTerms = input.termsAndConditions?.trim() || '';
   const termsText =
-    input.termsAndConditions ||
-    'Bank transfer / NEFT / UPI settlement prior to dispatch. All bookings subject to operator safety clearance and technical verification.';
+    input.mode === 'quotation'
+      ? (!rawTerms || isReceiptWordingTerms(rawTerms) ? DEFAULT_QUOTATION_TERMS : rawTerms)
+      : (rawTerms || DEFAULT_QUOTATION_TERMS);
 
   const doc = new PDFDocument({
     size: 'A4',
@@ -349,16 +353,26 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
         width: rightW,
         align: 'right'
       });
-      ry += pt(23);
+      ry += pt(24);
 
-      doc.font('Sans').fontSize(pt(10.5)).fillColor(COLORS.purpleSoft);
-      doc.text(`Date: `, rightX, ry, { width: rightW, align: 'right', continued: true });
-      doc.font('Sans-Bold').fillColor(COLORS.white).text(input.issueDate || 'YYYY-MM-DD');
+      // Draw right-aligned label + value using explicit measured X coordinates
+      // (avoids PDFKit's continued:true + align:'right' overlap bug)
+      const drawRightMetaRow = (label: string, value: string, y: number) => {
+        doc.font('Sans').fontSize(pt(10.5));
+        const labelW = doc.widthOfString(label);
+        doc.font('Sans-Bold').fontSize(pt(10.5));
+        const valueW = doc.widthOfString(value);
+        const startX = A4_W - PAD_X - labelW - valueW;
+
+        doc.font('Sans').fontSize(pt(10.5)).fillColor(COLORS.purpleSoft);
+        doc.text(label, startX, y, { lineBreak: false });
+        doc.font('Sans-Bold').fontSize(pt(10.5)).fillColor(COLORS.white);
+        doc.text(value, startX + labelW, y, { lineBreak: false });
+      };
+
+      drawRightMetaRow('Date: ', input.issueDate || 'YYYY-MM-DD', ry);
       ry += pt(15);
-
-      doc.font('Sans').fontSize(pt(10.5)).fillColor(COLORS.purpleSoft);
-      doc.text(`Event / Due: `, rightX, ry, { width: rightW, align: 'right', continued: true });
-      doc.font('Sans-Bold').fillColor(COLORS.white).text(input.dueDate || 'YYYY-MM-DD');
+      drawRightMetaRow('Event / Due: ', input.dueDate || 'YYYY-MM-DD', ry);
 
       cursorY = bannerH;
 
@@ -498,12 +512,22 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
       doc.roundedRect(bx, pt(20), bw, pt(18), pt(4)).fill(badge.bg);
       doc.fillColor(badge.fg).text(badge.title, bx, pt(23.5), { width: bw, align: 'center', characterSpacing: 0.5 });
 
-      const metaX = bx - pt(14) - pt(130);
+      const metaRightEdge = bx - pt(14);
+      const metaX = metaRightEdge - pt(130);
       doc.font('Sans-Bold').fontSize(pt(12)).fillColor(COLORS.white);
       doc.text(input.documentNumber, metaX, pt(14), { width: pt(130), align: 'right' });
+
+      const runDateLabel = 'Date: ';
+      const runDateVal = input.issueDate || 'YYYY-MM-DD';
+      doc.font('Sans').fontSize(pt(8.5));
+      const rlw = doc.widthOfString(runDateLabel);
+      doc.font('Sans-Bold').fontSize(pt(8.5));
+      const rvw = doc.widthOfString(runDateVal);
+      const rStart = metaRightEdge - rlw - rvw;
       doc.font('Sans').fontSize(pt(8.5)).fillColor(COLORS.purpleSoft);
-      doc.text(`Date: `, metaX, pt(30), { width: pt(130), align: 'right', continued: true });
-      doc.font('Sans-Bold').fillColor(COLORS.white).text(input.issueDate || 'YYYY-MM-DD');
+      doc.text(runDateLabel, rStart, pt(30), { lineBreak: false });
+      doc.font('Sans-Bold').fontSize(pt(8.5)).fillColor(COLORS.white);
+      doc.text(runDateVal, rStart + rlw, pt(30), { lineBreak: false });
 
       cursorY = runH;
     }
@@ -613,8 +637,16 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
       });
     }
 
-    // --- BOTTOM FOOTER GEOMETRY (Reserved on every page) ---
-    const footerH = page.isLastPage ? pt(106) : pt(78);
+    // --- BOTTOM FOOTER GEOMETRY (Dynamically measured so address & GST never overlap) ---
+    const footLeftW = pt(375);
+    let measuredAddrH = 0;
+    if (companyAddress) {
+      doc.font('Sans').fontSize(pt(8.2));
+      measuredAddrH = doc.heightOfString(companyAddress, { width: footLeftW - pt(12), lineGap: 0.9 }) + pt(4);
+    }
+    const footLeftContentH = pt(14) + pt(17) + pt(14) + measuredAddrH + pt(14) + pt(12);
+    const sigBoxMinH = page.isLastPage ? pt(76) + pt(28) : pt(56) + pt(22);
+    const footerH = Math.max(page.isLastPage ? pt(106) : pt(78), footLeftContentH, sigBoxMinH);
     const footerY = A4_H - footerH;
 
     // --- TERMS, BANK DETAILS & FINANCIAL SUMMARY (Strictly on Last Page) ---
@@ -624,57 +656,33 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
       const rightW = CONTENT_W - leftW - gap;
       const rightX = PAD_X + leftW + gap;
 
-      // Measure summary height so we can position cleanly above footer if needed
-      let summaryY = Math.min(cursorY + pt(16), footerY - pt(170));
-      summaryY = Math.max(cursorY + pt(12), summaryY);
-
-      // Left column: Terms & Bank details
-      let termY = summaryY;
-      doc.font('Sans-Bold').fontSize(pt(9.5)).fillColor(COLORS.slate900);
-      doc.text('TERMS & BANKING DETAILS:', PAD_X, termY, { characterSpacing: 0.4 });
-      termY += pt(14);
-
-      doc.font('Sans').fontSize(pt(9)).fillColor(COLORS.slate600);
-      doc.text(termsText, PAD_X, termY, { width: leftW, lineGap: 1.5 });
-      termY += doc.heightOfString(termsText, { width: leftW, lineGap: 1.5 }) + pt(10);
-
-      if (input.bankDetails) {
-        const bd = input.bankDetails;
+      // Measure bank details lines & summary height accurately before drawing
+      const bd = input.bankDetails;
+      const bankLines: string[] = [];
+      if (bd) {
         const bankName = bd.bankName || 'HDFC Bank Ltd';
         const accNum = bd.accountNumber || '';
         const ifsc = bd.ifsc || '';
         const upi = bd.upiId || '';
 
-        const boxH = pt(50);
-        doc.roundedRect(PAD_X, termY, leftW, boxH, pt(10)).fill(COLORS.slate50);
-        doc.roundedRect(PAD_X, termY, leftW, boxH, pt(10)).lineWidth(0.75).stroke(COLORS.slate200);
-
-        let by = termY + pt(8);
-        doc.font('Sans-Bold').fontSize(pt(8)).fillColor(COLORS.slate500);
-        doc.text('DIRECT SETTLEMENT ACCOUNT', PAD_X + pt(10), by, { characterSpacing: 0.4 });
-        by += pt(12);
-
-        doc.font('Sans').fontSize(pt(8.8)).fillColor(COLORS.slate700);
-        doc.text('Bank: ', PAD_X + pt(10), by, { continued: true });
-        doc.font('Sans-Bold').fillColor(COLORS.slate900).text(bankName, { continued: Boolean(accNum) });
-        if (accNum) {
-          doc.font('Sans').fillColor(COLORS.slate700).text('  •  A/C: ', { continued: true });
-          doc.font('Mono-Bold').fontSize(pt(8.5)).fillColor(COLORS.slate900).text(accNum);
-        }
-        by += pt(13);
-
-        doc.font('Sans').fontSize(pt(8.8)).fillColor(COLORS.slate700);
-        if (ifsc) {
-          doc.text('IFSC: ', PAD_X + pt(10), by, { continued: true });
-          doc.font('Mono-Bold').fontSize(pt(8.5)).fillColor(COLORS.slate900).text(ifsc, { continued: Boolean(upi) });
-        }
-        if (upi) {
-          doc.font('Sans').fontSize(pt(8.8)).fillColor(COLORS.slate700).text(ifsc ? '  •  UPI: ' : 'UPI: ', ifsc ? undefined : PAD_X + pt(10), ifsc ? undefined : by, { continued: true });
-          doc.font('Mono-Bold').fontSize(pt(8.5)).fillColor(COLORS.purpleIcon).text(upi);
-        }
+        const bankAccLine = accNum ? `Bank: ${bankName}  •  A/C: ${accNum}` : `Bank: ${bankName}`;
+        bankLines.push(bankAccLine);
+        if (ifsc) bankLines.push(`IFSC: ${ifsc}`);
+        if (upi) bankLines.push(`UPI: ${upi}`);
       }
 
-      // Right column: Financial summary card
+      const bankTextW = leftW - pt(20);
+      let bankLinesH = 0;
+      doc.font('Sans-Bold').fontSize(pt(8.6));
+      for (const line of bankLines) {
+        bankLinesH += doc.heightOfString(line, { width: bankTextW, lineGap: 1.0 }) + pt(2.5);
+      }
+      const bankBoxH = bd ? pt(22) + bankLinesH + pt(8) : 0;
+
+      doc.font('Sans').fontSize(pt(9));
+      const measuredTermsH = doc.heightOfString(termsText, { width: leftW, lineGap: 1.5 });
+      const leftTotalH = pt(14) + measuredTermsH + (bd ? pt(10) + bankBoxH : 0);
+
       const rows: Array<{ label: string; value: string; color?: string; badge?: boolean }> = [
         { label: 'Items Subtotal:', value: `₹${formatINR(totals.subtotal)}` }
       ];
@@ -697,6 +705,74 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
       const cardPad = pt(12);
       const rowStep = pt(17);
       const cardH = cardPad * 2 + rows.length * rowStep + pt(42);
+      const blockH = Math.max(leftTotalH, cardH);
+
+      let summaryY = Math.min(cursorY + pt(16), footerY - blockH - pt(14));
+      summaryY = Math.max(cursorY + pt(12), summaryY);
+
+      // Left column: Terms & Bank details
+      let termY = summaryY;
+      doc.font('Sans-Bold').fontSize(pt(9.5)).fillColor(COLORS.slate900);
+      doc.text('TERMS & BANKING DETAILS:', PAD_X, termY, { characterSpacing: 0.4 });
+      termY += pt(14);
+
+      doc.font('Sans').fontSize(pt(9)).fillColor(COLORS.slate600);
+      doc.text(termsText, PAD_X, termY, { width: leftW, lineGap: 1.5 });
+      termY += measuredTermsH + pt(10);
+
+      if (bd) {
+        doc.roundedRect(PAD_X, termY, leftW, bankBoxH, pt(10)).fill(COLORS.slate50);
+        doc.roundedRect(PAD_X, termY, leftW, bankBoxH, pt(10)).lineWidth(0.75).stroke(COLORS.slate200);
+
+        let by = termY + pt(8);
+        doc.font('Sans-Bold').fontSize(pt(8)).fillColor(COLORS.slate500);
+        doc.text('DIRECT SETTLEMENT ACCOUNT', PAD_X + pt(10), by, {
+          width: bankTextW,
+          characterSpacing: 0.4
+        });
+        by += pt(13);
+
+        const bankName = bd.bankName || 'HDFC Bank Ltd';
+        const accNum = bd.accountNumber || '';
+        const ifsc = bd.ifsc || '';
+        const upi = bd.upiId || '';
+
+        const drawKvLine = (pairs: Array<{ label: string; value: string; font: string; color: string }>) => {
+          const fullText = pairs.map((p) => `${p.label}${p.value}`).join('  •  ');
+          doc.font('Sans-Bold').fontSize(pt(8.6));
+          const h = doc.heightOfString(fullText, { width: bankTextW, lineGap: 1.0 });
+
+          if (pairs.length === 1) {
+            const p = pairs[0];
+            doc.font('Sans').fontSize(pt(8.6)).fillColor(COLORS.slate700);
+            const lw = doc.widthOfString(p.label);
+            if (lw + doc.widthOfString(p.value) <= bankTextW) {
+              doc.text(p.label, PAD_X + pt(10), by, { lineBreak: false });
+              doc.font(p.font).fontSize(pt(8.4)).fillColor(p.color);
+              doc.text(p.value, PAD_X + pt(10) + lw, by, { width: bankTextW - lw, lineBreak: false });
+            } else {
+              doc.text(`${p.label}${p.value}`, PAD_X + pt(10), by, { width: bankTextW, lineGap: 1.0 });
+            }
+          } else {
+            doc.font('Sans-Bold').fontSize(pt(8.5)).fillColor(COLORS.slate900);
+            doc.text(fullText, PAD_X + pt(10), by, { width: bankTextW, lineGap: 1.0 });
+          }
+          by += h + pt(2.5);
+        };
+
+        const line1Pairs = [{ label: 'Bank: ', value: bankName, font: 'Sans-Bold', color: COLORS.slate900 }];
+        if (accNum) line1Pairs.push({ label: 'A/C: ', value: accNum, font: 'Mono-Bold', color: COLORS.slate900 });
+        drawKvLine(line1Pairs);
+
+        if (ifsc) {
+          drawKvLine([{ label: 'IFSC: ', value: ifsc, font: 'Mono-Bold', color: COLORS.slate900 }]);
+        }
+        if (upi) {
+          drawKvLine([{ label: 'UPI: ', value: upi, font: 'Mono-Bold', color: COLORS.purpleIcon }]);
+        }
+      }
+
+      // Right column: Financial summary card
 
       doc.roundedRect(rightX, summaryY, rightW, cardH, pt(10)).fill(COLORS.white);
       doc.roundedRect(rightX, summaryY, rightW, cardH, pt(10)).lineWidth(0.75).stroke(COLORS.slate200);
@@ -751,8 +827,7 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
     doc.rect(0, footerY, A4_W, footerH).fill(COLORS.white);
     doc.rect(0, footerY, A4_W, 0.75).fill(COLORS.slate200);
 
-    // Left Legal Info
-    const footLeftW = pt(375);
+    // Left Legal Info (footerLeftW & dynamic footerH already measured above)
     let fy = footerY + pt(14);
 
     doc.font('Sans-Bold').fontSize(pt(10.5)).fillColor(COLORS.slate900);
@@ -775,11 +850,15 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
     if (companyAddress) {
       drawPinIcon(doc, PAD_X, fy + pt(1), pt(9), COLORS.purpleIcon);
       doc.font('Sans').fontSize(pt(8.2)).fillColor(COLORS.slate500);
+      const addrHeight = doc.heightOfString(companyAddress, {
+        width: footLeftW - pt(12),
+        lineGap: 0.9
+      });
       doc.text(companyAddress, PAD_X + pt(12), fy, {
         width: footLeftW - pt(12),
-        lineGap: 0.8
+        lineGap: 0.9
       });
-      fy += Math.min(pt(24), doc.heightOfString(companyAddress, { width: footLeftW - pt(12), lineGap: 0.8 }) + pt(3));
+      fy += addrHeight + pt(4);
     }
 
     const gstStatus =
@@ -837,7 +916,7 @@ export async function generateDocumentPdfBuffer(input: PdfDocumentInput): Promis
       doc.restore();
 
       doc.font('Sans-Bold').fontSize(pt(9.5)).fillColor(COLORS.slate600);
-      doc.text(`CONTINUED ON PAGE ${page.pageNumber + 1} →`, sigX + pt(8), boxY + pt(12), {
+      doc.text(`CONTINUED ON PAGE ${page.pageNumber + 1}`, sigX + pt(8), boxY + pt(12), {
         width: sigW - pt(16),
         align: 'center',
         characterSpacing: 0.4

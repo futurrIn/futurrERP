@@ -243,8 +243,19 @@ export function normalizeCompanyName(raw?: string | null): string {
   return trimmed;
 }
 
+export const DEFAULT_QUOTATION_TERMS =
+  'This quotation is valid for 15 days from the issue date. Booking is confirmed upon receipt of advance payment. All deployments are subject to operator safety clearance and site readiness.';
+
+export function isReceiptWordingTerms(raw?: string | null): boolean {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!s) return false;
+  return s.includes('payment received with thanks') || s.includes('official payment receipt');
+}
+
 export function normalizeCompanyAddress(raw?: string | null): string {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (!trimmed) return '';
-  return trimmed.replace(/\boppsosite\b/gi, 'opposite');
+  return trimmed
+    .replace(/\boppsosite\b/gi, 'opposite')
+    .replace(/futurr innovations and research/gi, CANONICAL_COMPANY_NAME);
 }

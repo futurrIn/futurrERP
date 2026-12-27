@@ -38,6 +38,8 @@ import { paginateDocumentItems } from './utils/pagination';
 import {
   CANONICAL_COMPANY_NAME,
   DEFAULT_COMPANY_ADDRESS,
+  DEFAULT_QUOTATION_TERMS,
+  isReceiptWordingTerms,
   normalizeCompanyAddress,
   normalizeCompanyName
 } from '../../../shared/quotation';
@@ -135,7 +137,7 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
     badgeBg: 'dark',
     signatoryName: 'Albin - Operations Lead',
     signatoryDesignation: `Authorized Signatory, ${CANONICAL_COMPANY_NAME}`,
-    termsAndConditions: 'Bank transfer / NEFT / UPI settlement prior to dispatch. All bookings subject to operator safety clearance and technical verification.',
+    termsAndConditions: DEFAULT_QUOTATION_TERMS,
     bankDetails: {
       bankName: 'HDFC Bank Ltd',
       accountNumber: '50200088921044',
@@ -342,7 +344,10 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
   const handleSaveDefaultTemplate = async () => {
     try {
       const templateData = {
-        termsAndConditions: docData.termsAndConditions,
+        termsAndConditions:
+          docData.mode === 'quotation' && isReceiptWordingTerms(docData.termsAndConditions)
+            ? DEFAULT_QUOTATION_TERMS
+            : docData.termsAndConditions,
         transportCharges: docData.transportCharges,
         gstType: docData.gstType,
         gstRate: docData.gstRate,
@@ -384,7 +389,10 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       paymentSummary: undefined,
       mode: activeMode,
       documentNumber: '',
-      termsAndConditions: defaults?.termsAndConditions || base.termsAndConditions,
+      termsAndConditions:
+        activeMode === 'quotation' && isReceiptWordingTerms(defaults?.termsAndConditions)
+          ? DEFAULT_QUOTATION_TERMS
+          : (defaults?.termsAndConditions || base.termsAndConditions),
       transportCharges: 0,
       gstType: defaults?.gstType || base.gstType,
       gstRate: defaults?.gstRate ?? base.gstRate,
@@ -517,6 +525,14 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
       const safeMode: 'quotation' | 'invoice' = docData.mode === 'invoice' ? 'invoice' : 'quotation';
       const wasUpdate = Boolean(docData.id);
 
+      const trimmedCustName = (docData.customerName || '').trim();
+      if (
+        safeMode === 'quotation' &&
+        (!trimmedCustName || trimmedCustName.toLowerCase() === 'contact not recorded')
+      ) {
+        throw new Error('Customer name is required before saving a quotation.');
+      }
+
       // Allocate a running sequence number from the database when creating a new record without one
       let resolvedDocNumber = (docData.documentNumber || '').trim();
       if (!wasUpdate && (!resolvedDocNumber || resolvedDocNumber.toUpperCase() === 'AUTO' || resolvedDocNumber.endsWith('...'))) {
@@ -562,7 +578,10 @@ export const DocumentStudio: React.FC<DocumentStudioProps> = ({
           gstRate: workingDoc.gstRate,
           signatoryName: workingDoc.signatoryName,
           signatoryDesignation: workingDoc.signatoryDesignation,
-          termsAndConditions: workingDoc.termsAndConditions,
+          termsAndConditions:
+            safeMode === 'quotation' && isReceiptWordingTerms(workingDoc.termsAndConditions)
+              ? DEFAULT_QUOTATION_TERMS
+              : workingDoc.termsAndConditions,
           bankDetails: workingDoc.bankDetails,
           fullDocData: {
             ...workingDoc,

@@ -3,7 +3,12 @@ import { MapPin } from 'lucide-react';
 import { DocumentData } from './types';
 import { calculateDocumentTotals, formatINR } from './utils/calculations';
 import { paginateDocumentItems } from './utils/pagination';
-import { normalizeCompanyAddress, normalizeCompanyName } from '../../../shared/quotation';
+import {
+  DEFAULT_QUOTATION_TERMS,
+  isReceiptWordingTerms,
+  normalizeCompanyAddress,
+  normalizeCompanyName
+} from '../../../shared/quotation';
 
 interface DocumentA4PreviewProps {
   data: DocumentData;
@@ -437,7 +442,9 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({ data, scal
                           Terms &amp; Banking Details:
                         </span>
                         <p className="text-[10.5px] leading-relaxed" style={{ color: '#475569', wordSpacing: '0.06em' }}>
-                          {data.termsAndConditions || 'Bank transfer / NEFT / UPI settlement prior to dispatch. All bookings subject to operator safety clearance and technical verification.'}
+                          {data.mode === 'quotation' && isReceiptWordingTerms(data.termsAndConditions)
+                            ? DEFAULT_QUOTATION_TERMS
+                            : (data.termsAndConditions || DEFAULT_QUOTATION_TERMS)}
                         </p>
                       </div>
 
